@@ -1,7 +1,7 @@
 #include "debug/panic.h"
 
 
-#include "arch/vmm.h"
+#include  "arch/mm.h"
 #include "debug/Logger.h"
 #include "defines/signals.h"
 #include "printf/printf.h"

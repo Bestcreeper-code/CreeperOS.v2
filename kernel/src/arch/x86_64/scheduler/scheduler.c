@@ -1,5 +1,5 @@
 #include "arch/locks.h"
-#include "arch/vmm.h"
+#include  "arch/mm.h"
 #include "arch/x86_64/cpu/gdt.h"
 #include "asm/asm.h"
 #include "config.h"
@@ -12,8 +12,9 @@
 #include "memops.h"
 #include "memory/memory.h"
 #include "memory/pmm.h"
-#include "mm/vmm_arch.h"
+
 #include "scheduler.h"
+#include "mm/mm_arch.h"
 #include "printf/printf.h"
 #include "string/string.h"
 #include "vfs/vfs.h"

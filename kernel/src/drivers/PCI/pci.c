@@ -91,7 +91,8 @@ static const struct pci_device_mapping_entry pci_device_mappings_list[] = {
     { 0x8086, 0x8A17, "Intel", "Thunderbolt NHI"               },
     { 0x8086, 0x8A1D, "Intel", "Thunderbolt Root Port #0"      },
     { 0x8086, 0x8A1F, "Intel", "Thunderbolt Root Port #1"      },
-    { 0x8086, 0x8A52, "Intel", "Iris Plus G7 GPU"              },
+    { 0x8086, 0x8A52, "Intel", "Iris Plus Graphics G7"              },
+    { 0x8086, 0x1916, "Intel", "Skylake-U GT2 [HD Graphics 520] "              },
 
 
 
@@ -150,19 +151,35 @@ const struct pci_device_mapping_entry* pci_device_lookup(uint16_t vendor_id, uin
 
 
 uint16_t get_vendor_id(uint8_t bus, uint8_t device, uint8_t function) {
-    return pci_config_read16(bus, device, function, 0x00);
+    return pci_config_read16(bus, device, function, PCI_CFG_VENDOR_ID);
 }
 
 uint16_t get_device_id(uint8_t bus, uint8_t device, uint8_t function) {
-    return pci_config_read16(bus, device, function, 0x02);
+    return pci_config_read16(bus, device, function, PCI_CFG_DEVICE_ID);
 }
 
 uint8_t get_header_type(uint8_t bus, uint8_t device, uint8_t function) {
-    uint16_t value = pci_config_read16(bus, device, function, 0x0E);
+    uint16_t value = pci_config_read16(bus, device, function, PCI_CFG_HEADER_TYPE);
     return (uint8_t)(value & 0x00FF);
 }
 
 void check_function(uint8_t bus, uint8_t device, uint8_t function) {
+}
+
+
+uint32_t pci_config_read_bar32(uint8_t bus, uint8_t slot, uint8_t func, uint8_t index) {
+    pci_config_read32(bus, slot, func, PCI_CFG_BAR0 + index * PCI_CFG_BAR_SIZE);
+}
+
+uint64_t pci_config_read_bar64(uint8_t bus, uint8_t slot, uint8_t func, uint8_t index) {
+    uint32_t lower = pci_config_read32(bus, slot, func, PCI_CFG_BAR0 + index * PCI_CFG_BAR_SIZE*2);
+    uint32_t upper = pci_config_read32(bus, slot, func, PCI_CFG_BAR0 + (index+1) * PCI_CFG_BAR_SIZE*2);
+
+    return  (uint64_t)upper << 32 | (uint64_t)lower;
+}
+
+bool pci_config_is_bar_mmio(uint8_t bus, uint8_t slot, uint8_t func, uint8_t index) {
+    return PCI_CFG_BAR_IS_MMIO(pci_config_read32(bus, slot, func, PCI_CFG_BAR0 + index * PCI_CFG_BAR_SIZE));
 }
 
 

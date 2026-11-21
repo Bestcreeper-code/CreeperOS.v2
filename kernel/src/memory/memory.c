@@ -1,13 +1,14 @@
 #include "memory/memory.h"
 
 #include "arch/locks.h"
-#include "arch/vmm.h"
+#include  "arch/mm.h"
 #include "asm/asm.h"
 #include "debug/Logger.h"
 #include "debug/panic.h"
 #include "drivers/drivers.h"
 #include "memory/pmm.h"
 #include "memops.h"
+#include "mm/mm_arch.h"
 #include "scheduler/scheduler.h"
 #include <stdbool.h>
 

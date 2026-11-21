@@ -1,5 +1,5 @@
 #include "arch/locks.h"
-#include "arch/vmm.h"
+#include  "arch/mm.h"
 #include "asm/asm.h"
 #include "build.h"
 #include "config.h"
@@ -14,8 +14,8 @@
 #include "executable/elf/fork.h"
 #include "memory/memory.h"
 #include "memory/pmm.h"
-#include "mm/vmm_arch.h"
 
+#include "mm/mm_arch.h"
 #include "rtc/rtc.h"
 #include "scheduler/scheduler.h"
 #include "string/string.h"
@@ -393,10 +393,11 @@ ssize_t sys_write(
     Sys_Debug("write called: fd=%d, buf=%p, count=%ld\n",
         (int)fd, (void*)buf, count);
 #endif
-    if(fd==1) {
+    file* table = (file*)current_process->opened_file_table;
+    if (fd == 1 && !table[1].f_inode) {
         Sys_log_NoPos("%.*s",(int)count, (char*)buf);
         return count;
-    } else if(fd==2) {
+    } else if(fd == 2 && !table[2].f_inode) {
         Sys_log_NoPos(ESC_RED"%.*s\n"ESC_RESET,(int)count, (char*)buf);
         return count;
     }

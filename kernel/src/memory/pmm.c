@@ -1,5 +1,5 @@
 #include "pmm.h"
-#include "arch/vmm.h"
+#include  "arch/mm.h"
 #include "debug/Logger.h"
 #include "debug/panic.h"
 #include "memops.h"

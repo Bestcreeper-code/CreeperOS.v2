@@ -1,5 +1,5 @@
 #include "devfs.h"
-#include "arch/vmm.h"
+#include  "arch/mm.h"
 #include "debug/Logger.h"
 #include "defines/helpers.h"
 #include "defines/types.h"
@@ -7,12 +7,14 @@
 #include "memory/memory.h"
 #include "memory/pmm.h"
 #include "printf/printf.h"
+#include "requests.h"
 #include "vfs.h"
 #include "defines/err_codes.h"
 #include "string/string.h"
 #include "memops.h"
 #include "vfs/chardev/chardev.h"
 #include "vfs/fs.h"
+#include "vfs/ramfile.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -35,6 +37,8 @@ static uint64_t rng_next() {
 
     return x * 0x2545F4914F6CDD1DULL;
 }
+
+
 
 static int devfs_open(struct inode* inode, struct file* file) {
     RET_IF(!inode, -E_INVAL);
@@ -191,6 +195,84 @@ struct file_operations devmem_fops = {
     .write = devmem_write,
     .release = devfs_release,
 
+    .lseek = ramfile_lseek,
+};
+
+
+
+
+//   dev/fb
+static ssize_t devfb_read(struct file* file, char* buf, size_t count, loff_t* offset) {
+    RET_IF(!file || !buf || !offset, -E_INVAL);
+
+    size_t size;
+    struct limine_framebuffer* fb = framebuffer_request.response->framebuffers[0];
+    RET_IF(!fb, -E_NODEV);
+
+    if ((size_t)*offset >= size) return 0;
+    if (count > size - *offset) count = size - *offset;
+
+    memcpy(buf, (uint8_t*)(fb->address) + *offset, count);
+    *offset += count;
+    return count;
+}
+
+
+static ssize_t devfb_write(struct file* file, const char* buf, size_t count, loff_t* offset) {
+    RET_IF(!file || !buf || !offset, -E_INVAL);
+
+    size_t size;
+    struct limine_framebuffer* fb = framebuffer_request.response->framebuffers[0];
+    RET_IF(!fb, -E_NODEV);
+
+    RET_IF((size_t)*offset >= size, -E_NOSPC);
+    if (count > size - *offset) count = size - *offset;
+
+    memcpy((uint8_t*)(fb->address) + *offset, buf, count);
+    *offset += count;
+    return count;
+}
+ 
+struct file_operations devfb_fops = {
+    .open = devfs_open,
+    .read = devfb_read,
+    .write = devfb_write,
+    .release = devfs_release,
+
+    .lseek = ramfile_lseek,
+};
+ 
+
+// /dev/serial
+static ssize_t devserial_write(struct file* file, const char* buf, size_t count, loff_t* offset) {
+    RET_IF(!file || !buf, -E_INVAL);
+
+    for (size_t i = 0; i < count; i++)
+        serial_write_char(buf[i]);
+
+    return count;
+}
+
+static ssize_t devserial_read(struct file* file, char* buf, size_t count, loff_t* offset) {
+    RET_IF(!file || !buf, -E_INVAL);
+    if (!count) return 0;
+
+    while (!(inb(COM1_PORT + 5) & 1))
+        _yield();
+
+    size_t n = 0;
+    while (n < count && (inb(COM1_PORT + 5) & 1))
+        buf[n++] = (char)inb(COM1_PORT);
+
+    return n;
+}
+
+struct file_operations devserial_fops = {
+    .open = devfs_open,
+    .read = devserial_read,
+    .write = devserial_write,
+    .release = devfs_release,
+
     .lseek = chardev_lseek,
 };
  
@@ -283,24 +365,30 @@ int devfs_init() {
     int res = kpath_mkdir(root_dentry->inode, "/dev", 0755);
     RET_IF(res < 0, res);
  
-    res = k_devfs_create("/dev/null", &devnull_fops, 0666);
+    res = k_devfs_create("/dev/null", &devnull_fops, 0666 | S_IFCHR);
     RET_IF(res < 0, res);
  
-    res = k_devfs_create("/dev/zero", &devzero_fops, 0666);
+    res = k_devfs_create("/dev/zero", &devzero_fops, 0666 | S_IFCHR);
     RET_IF(res < 0, res);
  
-    res = k_devfs_create("/dev/full", &devfull_fops, 0666);
+    res = k_devfs_create("/dev/full", &devfull_fops, 0666 | S_IFCHR);
     RET_IF(res < 0, res);
  
-    res = k_devfs_create("/dev/random", &devrandom_fops, 0666);
+    res = k_devfs_create("/dev/random", &devrandom_fops, 0666 | S_IFCHR);
     RET_IF(res < 0, res);
  
-    res = k_devfs_create("/dev/urandom", &devrandom_fops, 0666);
+    res = k_devfs_create("/dev/urandom", &devrandom_fops, 0666 | S_IFCHR);
     RET_IF(res < 0, res);
  
     res = k_devfs_create("/dev/mem", &devmem_fops, 0600);
     RET_IF(res < 0, res);
- 
+
+    res = k_devfs_create("/dev/fb", &devfb_fops, 0600);
+    RET_IF(res < 0, res);
+
+    res = k_devfs_create("/dev/serial", &devserial_fops, 0666 | S_IFCHR);
+    RET_IF(res < 0, res);
+
     res = k_devfs_create("/dev/port", &devport_fops, 0600);
     RET_IF(res < 0, res);
 

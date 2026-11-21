@@ -1,5 +1,5 @@
 #include "ioapic.h"
-#include "arch/vmm.h"   // PHYS_2_HHDM
+#include  "arch/mm.h"   // PHYS_2_HHDM
 #include "memory/pmm.h"
 #include <stdbool.h>
 

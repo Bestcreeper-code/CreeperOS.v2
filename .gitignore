@@ -1,5 +1,6 @@
 kernel/compile_commands.json
 kernel/.cache
+kernel/.vscode
 kernel/.deps-obtained
 kernel/freestanding-c-hdrs
 kernel/cc-runtime

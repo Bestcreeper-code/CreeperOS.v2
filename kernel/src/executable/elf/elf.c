@@ -1,15 +1,14 @@
 #include "elf.h"
-#include "arch/vmm.h"
 #include "asm/asm.h"
 #include "config.h"
 #include "debug/Logger.h"
 #include "defines/container_of.h"
 #include "defines/err_codes.h"
+#include "mm/mm_arch.h"
 #include "scheduler/scheduler.h"
 #include "vfs/vfs.h"
 #include "vfs/fs.h"
 #include "memory/pmm.h"
-#include "mm/vmm_arch.h"
 #include "memops.h"
 
 #include <stddef.h>

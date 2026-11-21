@@ -7,9 +7,11 @@
 
 
 
+#include "arch/mm.h"
 #include "defines/compiler_defs.h"
 #include "defines/lists.h"
 #include "defines/types.h"
+#include "memory/vmm.h"
 #include "scheduler/scheduler.h"
 
 
@@ -103,19 +105,27 @@ struct file_operations {
 
     loff_t (*lseek) (struct file*, loff_t, int);
 
-    int (*fsync)(struct file *, loff_t, loff_t, int);
-    
+    int (*fsync)(struct file*, loff_t, loff_t, int);
+    int (*fstat)(struct file*, struct kstat*);
 
+    int (*truncate)(struct file*, loff_t);
+
+    int (*getattr)(struct inode*, struct kstat*);
+    int (*setattr)(struct inode*, ...);
+
+    int (*mmap)(struct file*, struct vma*);
+
+    ssize_t (*readlink);
 
     int (*ioctl)(struct file*, int op, unsigned long);
 };
 
 struct inode_operations{
-    struct dentry* (*lookup)(struct inode *, struct dentry *, unsigned int);
-    int (*mkdir)(struct inode *, struct dentry *, umode_t);
-    int (*rmdir)(struct inode *, struct dentry *);
-    int (*create)(struct inode *, struct dentry *, umode_t, bool);
-    int (*unlink)(struct inode *, struct dentry *); 
+    struct dentry* (*lookup)(struct inode*, struct dentry*, unsigned int);
+    int (*mkdir)(struct inode*, struct dentry*, umode_t);
+    int (*rmdir)(struct inode*, struct dentry*);
+    int (*create)(struct inode*, struct dentry*, umode_t, bool);
+    int (*unlink)(struct inode*, struct dentry*); 
 
     // int (*getattr)(const struct path *, struct kstat *, uint32_t, unsigned int);
     // int (*setattr)(struct dentry *, struct iattr *);
@@ -125,8 +135,8 @@ struct inode_operations{
 };
 
 struct vfsmount {
-    struct dentry *mnt_root;
-    struct super_block *mnt_sb;
+    struct dentry* mnt_root;
+    struct super_block* mnt_sb;
     int mnt_flags;
 };
 
@@ -161,7 +171,7 @@ struct inode {
     const struct inode_operations *i_op;
     const struct file_operations  *i_fop;
 
-    struct super_block *i_sb;
+    struct super_block* i_sb;
 
     // type specif data
     void *i_private;
@@ -169,8 +179,8 @@ struct inode {
 
 typedef struct dentry {
     char *name;
-    struct dentry *parent;   // parent directory
-    struct inode *inode;     // target (NULL = negative dentry)
+    struct dentry* parent;   // parent directory
+    struct inode* inode;     // target (NULL = negative dentry)
 
     struct hlist_node d_sib;      // child of parent list
     struct hlist_head d_children;

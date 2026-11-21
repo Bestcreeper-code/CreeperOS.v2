@@ -1,10 +1,10 @@
 #include "vfs.h"
-#include "arch/vmm.h"
+#include  "arch/mm.h"
 #include "defines/container_of.h"
 #include "fs.h"
 #include "defines/lists.h"
 #include "memory/pmm.h"
-#include "mm/vmm_arch.h"
+
 #include "scheduler/scheduler.h"
 #include "string/string.h"
 #include "memory/memory.h"

@@ -7,7 +7,6 @@
 
 #include "config.h"
 #include "scheduler/scheduler.h"
-#include "mm/vmm_arch.h"
 #include "memory/pmm.h"
 #include "memory/memory.h"
 #include "defines/err_codes.h"

@@ -1,7 +1,7 @@
 #include "apic.h"
 
 #include "arch/interrupts.h"
-#include "arch/vmm.h"
+#include  "arch/mm.h"
 #include "arch/x86_64/cpu/cpu.h"
 #include "arch/x86_64/interrupts/pic.h"
 #include "asm/asm.h"

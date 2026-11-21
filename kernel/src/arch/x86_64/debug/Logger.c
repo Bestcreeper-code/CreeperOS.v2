@@ -4,7 +4,7 @@
 #include "asm/asm.h"
 #include "defines/compiler_defs.h"
 #include "memory/memory.h"
-#include "mm/vmm_arch.h"
+#include "mm/mm_arch.h"
 #include "printf/printf.h"
 #include <stdbool.h>
 #include <stdarg.h>

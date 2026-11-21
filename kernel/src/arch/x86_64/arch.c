@@ -3,7 +3,7 @@
 #include "cpu/x87/fpu.h"
 #include "debug/Logger.h"
 #include "debug/panic.h"
-#include "arch/vmm.h"
+#include  "arch/mm.h"
 #include "asm/asm.h"
 #include "defines/compiler_defs.h"
 #include "interrupts/pic.h"
@@ -12,6 +12,7 @@
 #include "cpu/idt.h"
 #include "memory/memory.h"
 #include "memory/pmm.h"
+#include "mm/mm_arch.h"
 #include "rtc/rtc.h"
 #include "cpu/tsc_clk/tsc_clk.h"
 #include <stdint.h>
