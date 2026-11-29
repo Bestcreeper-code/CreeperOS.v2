@@ -4,6 +4,9 @@
 #include "asm/asm.h"
 #include "debug/Logger.h"
 #include "defines/types.h"
+#include "drivers/GPU/Intel/HD_520/blit_cmds.h"
+#include "drivers/GPU/Intel/HD_520/hd_520.h"
+#include "drivers/GPU/Intel/gtt.h"
 #include "drivers/drivers.h"
 #include "Flanterm/src/flanterm_backends/fb.h"
 #include "Flanterm/src/flanterm.h"
@@ -171,6 +174,11 @@ void loop(void) {
     #undef RAND
 }
 
+
+uint8_t test_image[] = {
+    #embed "test_image.rgba"
+};
+
 void kmain() {
     cli();
     
@@ -215,11 +223,27 @@ void kmain() {
         NULL
     };
     
+    uint32_t pitch = framebuffer_request.response->framebuffers[0]->pitch;
+    uint32_t width = framebuffer_request.response->framebuffers[0]->width;
+    uint32_t height = framebuffer_request.response->framebuffers[0]->height;
+
+    uint32_t buff[XY_COLOR_BLT_DWORDS];
+    ringbuff_push(buff, blt_build_fill(buff, fb_gtt_addr, pitch, 0, 0, width, height, 0xFF000000));
     
+    texture tex = ggtt_load_texture(test_image, sizeof(test_image));
+
+    uint32_t buff2[XY_SRC_COPY_DWORDS];
+    ringbuff_push(buff2, blt_build_copy(buff2, fb_gtt_addr, pitch, 284, 100, tex.gttaddr, 2048, 0, 0,512,512));
+    
+
+
+
+
+    hcf();
     
     // load_elf_from_vfs("/initrd/test.elf",test_argv,test_envp);
     load_elf_from_vfs("/initrd/initshell.elf",test_argv,test_envp);
-   
+    
     for(;;) {}
     hcf();
 }

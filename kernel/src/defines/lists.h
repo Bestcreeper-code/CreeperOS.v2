@@ -9,6 +9,29 @@ struct list_head {
 };
 
 
+
+#define list_for_each(pos, head) \
+	for (pos = (head)->next; pos != head; pos = pos->next)
+
+	
+static inline void list_del(struct list_head *entry) {
+	if (entry->prev) entry->prev->next = entry->next;
+	if (entry->next) entry->next->prev = entry->prev;
+	entry->next = NULL;
+	entry->prev = NULL;
+}
+
+static inline void list_add(struct list_head *entry, struct list_head *head)
+{
+	head->next->prev = entry;
+	entry->next = head->next;
+	entry->prev = head;
+	head->next = entry;
+}
+
+
+
+
 struct hlist_head {
 	struct hlist_node *first;
 };
@@ -27,9 +50,6 @@ static inline void INIT_HLIST_NODE(struct hlist_node *h){
 	h->next = NULL;
 	h->pprev = NULL;
 }
-
-#define list_for_each(pos, head) \
-	for (pos = (head)->next; pos != head; pos = pos->next)
 
 
 

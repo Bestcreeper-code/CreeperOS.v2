@@ -698,7 +698,7 @@ pid_t sys_wait4(
         pcb_t* zombie = NULL;
         bool has_matching_child = false;
 
-        unsigned long irq_flags = spin_lock_irqsave(&scheduler_lock);
+        spin_lock(&scheduler_lock);
         struct hlist_node* cn = parent->childs.first;
         while (cn) {
             pcb_t* c = container_of(cn, pcb_t, siblings_list_node);
@@ -709,7 +709,7 @@ pid_t sys_wait4(
             
             cn = cn->next;
         }
-        spin_unlock_irqrestore(&scheduler_lock, irq_flags);
+        spin_unlock(&scheduler_lock);
 
         if (zombie) {
             pid_t ret_pid   = zombie->pid;

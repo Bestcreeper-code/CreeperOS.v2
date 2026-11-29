@@ -1,5 +1,6 @@
-#include "pci.h"
+    #include "pci.h"
 
+#include "arch/mm.h"
 #include "debug/Logger.h"
 #include "drivers/drivers.h"
 #include "pci_config_io.h"
@@ -171,17 +172,23 @@ uint32_t pci_config_read_bar32(uint8_t bus, uint8_t slot, uint8_t func, uint8_t 
     pci_config_read32(bus, slot, func, PCI_CFG_BAR0 + index * PCI_CFG_BAR_SIZE);
 }
 
-uint64_t pci_config_read_bar64(uint8_t bus, uint8_t slot, uint8_t func, uint8_t index) {
-    uint32_t lower = pci_config_read32(bus, slot, func, PCI_CFG_BAR0 + index * PCI_CFG_BAR_SIZE*2);
-    uint32_t upper = pci_config_read32(bus, slot, func, PCI_CFG_BAR0 + (index+1) * PCI_CFG_BAR_SIZE*2);
+uint64_t pci_config_read_bar64(uint8_t bus, uint8_t slot, uint8_t func, uint8_t index)
+{
+    uint16_t offset = PCI_CFG_BAR0 + index * PCI_CFG_BAR_SIZE;
 
-    return  (uint64_t)upper << 32 | (uint64_t)lower;
+    uint32_t lower = pci_config_read32(bus, slot, func, offset);
+    uint32_t upper = pci_config_read32(bus, slot, func, offset + 4);
+
+    return ((uint64_t)upper << 32) | lower;
 }
 
 bool pci_config_is_bar_mmio(uint8_t bus, uint8_t slot, uint8_t func, uint8_t index) {
     return PCI_CFG_BAR_IS_MMIO(pci_config_read32(bus, slot, func, PCI_CFG_BAR0 + index * PCI_CFG_BAR_SIZE));
 }
 
+bool pci_config_is_bar_64(uint8_t bus, uint8_t slot, uint8_t func, uint8_t index) {
+    return PCI_CFG_BAR_IS_64(pci_config_read32(bus, slot, func, PCI_CFG_BAR0 + index * PCI_CFG_BAR_SIZE));
+}
 
 void check_device(uint8_t bus, uint8_t device) {
     uint8_t function = 0;
@@ -268,4 +275,26 @@ pci_driver* get_pci_driver(uint16_t vendor_id, uint16_t device_id){
         }
     }
     return NULL;
+}
+
+uintptr_t pci_map_bar(
+    uint8_t bus, uint8_t device, uint8_t function,
+    uint8_t index, size_t pages, uint64_t pte_flags,
+    uint64_t* raw_bar_out
+) {
+    if (!pci_config_is_bar_mmio(bus, device, function, index)) return 0;
+
+    uint64_t phys = pci_config_is_bar_64(bus, device, function, index)
+        ? pci_config_read_bar64(bus, device, function, index)
+        : pci_config_read_bar32(bus, device, function, index);
+    phys = phys & PCI_CFG_BAR_MMIO_ADDRMASK;
+
+    if (!phys) return 0;
+
+    uintptr_t va = kvma_alloc(pages);
+    map_4k_pages(PHYS_2_HHDM(kernel_pagedir_phys), va, phys, pages, pte_flags);
+
+    if (raw_bar_out)
+        *raw_bar_out = phys;
+    return va;
 }

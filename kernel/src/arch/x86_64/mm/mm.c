@@ -3,6 +3,7 @@
 #include "debug/panic.h"
 #include "asm/asm.h"
 #include "defines/container_of.h"
+#include "memory/freelist.h"
 #include "memory/pmm.h"
 #include "mm/mm_arch.h"
 #include "printf/printf.h"
@@ -32,27 +33,17 @@ volatile uintptr_t hhdm_offset = 0;
 uintptr_t kernel_pagedir_phys = 0;
 
 
-static uint32_t vmm_lock = 0;
+static lock_t vmm_lock;
 
-static inline unsigned long vmm_lock_acquire(void) {
-    return spin_lock_irqsave(&vmm_lock);
+static inline unsigned long vmm_lock_acquire() {
+    spin_lock(&vmm_lock);
 }
 
-static inline void vmm_lock_release(unsigned long flags) {
-    spin_unlock_irqrestore(&vmm_lock, flags);
+static inline void vmm_lock_release() {
+    spin_unlock(&vmm_lock);
 }
 
 
-
-static uint32_t kvma_lock = 0;
-
-static inline unsigned long kvma_lock_acquire(void) {
-    return spin_lock_irqsave(&kvma_lock);
-}
-
-static inline void kvma_lock_release(unsigned long flags) {
-    spin_unlock_irqrestore(&kvma_lock, flags);
-}
 
 
 static inline uint64_t* phys_to_boot_virt(uintptr_t phys) {
@@ -502,99 +493,75 @@ out:
 
 
 
-static vma_region_t  vma_pool[512];
-static vma_region_t* vma_free_list = NULL;
 
-static vma_region_t* kvma_node_alloc() {
-    for (size_t i = 0; i < 512; i++) {
-        if (vma_pool[i].pages == 0) return &vma_pool[i];
-    }
-    panic("vmm: vma_pool exhausted");
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+// KVMA
+
+
+
+
+static struct freelist_range kvma_pool[512];
+static struct freelist_space kvma_space;
+
+
+
+
+void vmm_kvma_init() {
+    Sys_Debug("Initializing kernel vmm\n");
+    freelist_init(&kvma_space, (uintptr_t)kvma_pool, sizeof(kvma_pool));
+    freelist_add_range(&kvma_space, KERNEL_VMA_BASE, KERNEL_VMA_SIZE);
 }
 
 
-void vmm_kvma_init()
-{
-    unsigned long irq_flags = kvma_lock_acquire();
-
-    vma_region_t* r = kvma_node_alloc();
-    r->base = KERNEL_VMA_BASE;
-    r->pages = KERNEL_VMA_SIZE / PMM_PAGE_SIZE;
-    r->next = NULL;
-    vma_free_list = r;
-
-    kvma_lock_release(irq_flags);
-}
 
 
 uintptr_t kvma_alloc(size_t count) {
-    unsigned long irq_flags = kvma_lock_acquire();
-
-    vma_region_t** prev = &vma_free_list;
-    vma_region_t* cur  = vma_free_list;
-
-    while (cur) {
-        if (cur->pages >= count) {
-            uintptr_t base = cur->base;
-            cur->base  += count * PMM_PAGE_SIZE;
-            cur->pages -= count;
-            if (cur->pages == 0) {
-                *prev = cur->next;
-                cur->base = 0;
-                cur->next = NULL;
-            }
-            kvma_lock_release(irq_flags);
-            return base;
-        }
-        prev = &cur->next;
-        cur  = cur->next;
-    }
-    kvma_lock_release(irq_flags);
-    panic("vmm: kernel VA space exhausted");
+    uintptr_t va = freelist_alloc(&kvma_space, count * PMM_PAGE_SIZE);
+    if (va == FREELIST_ALLOC_FAIL)
+        panic("vmm: kernel VA space exhausted");
+    return va;
 }
 
 void kvma_free(uintptr_t base, size_t count) {
-    unsigned long irq_flags = kvma_lock_acquire();
-
-    vma_region_t** prev = &vma_free_list;
-    vma_region_t* cur  = vma_free_list;
-
-    while (cur && cur->base < base) {
-        prev = &cur->next;
-        cur  = cur->next;
-    }
-
-    
-    vma_region_t* p = (prev == &vma_free_list) ? 
-                NULL
-                : container_of(prev, vma_region_t, next);
-
-    if (p && p->base + p->pages * PMM_PAGE_SIZE == base) {
-        p->pages += count;
-        
-        if (cur && p->base + p->pages * PMM_PAGE_SIZE == cur->base) {
-            p->pages += cur->pages;
-            p->next   = cur->next;
-            cur->pages = 0;
-        }
-        kvma_lock_release(irq_flags);
-        return;
-    }
-
-    if (cur && base + count * PMM_PAGE_SIZE == cur->base) {
-        cur->base   = base;
-        cur->pages += count;
-        kvma_lock_release(irq_flags);
-        return;
-    }
-
-    vma_region_t* n = kvma_node_alloc();
-    n->base  = base;
-    n->pages = count;
-    n->next  = cur;
-    *prev    = n;
-
-    kvma_lock_release(irq_flags);
+    freelist_add_range(&kvma_space, base, count * PMM_PAGE_SIZE);
 }
 
 

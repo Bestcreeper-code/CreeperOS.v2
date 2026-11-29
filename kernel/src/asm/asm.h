@@ -105,6 +105,17 @@ static inline void irqrestore(uint64_t flags) {
 static inline void hlt(){
     asm volatile("hlt");
 } 
+
+static inline void clflush(volatile void* p) {
+    __asm__ volatile("clflush (%0)" :: "r"(p) : "memory");
+}
+static inline void mfence(void) {
+    __asm__ volatile("mfence" ::: "memory");
+}
+
+static inline void cpu_relax(){
+    asm volatile("pause");
+} 
 static inline void hcf(){
     cli();
     for(;;)hlt();

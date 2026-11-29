@@ -1,4 +1,5 @@
 #pragma once
+#include "arch/locks.h"
 #include  "arch/mm.h"
 #include "asm/asm.h"
 #include "defines/compiler_defs.h"
@@ -156,7 +157,7 @@ extern struct hlist_head scheduler_threads;
 extern pcb_t* current_process;
 extern tcb_t* current_thread;
 
-extern volatile uint32_t scheduler_lock;
+extern volatile lock_t scheduler_lock;
 
 extern uint16_t process_list_depth;
 

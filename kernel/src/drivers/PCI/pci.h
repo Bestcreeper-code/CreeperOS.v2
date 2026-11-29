@@ -3,6 +3,7 @@
 #include "defines/compiler_defs.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 
@@ -13,6 +14,11 @@
 
 #define PCI_CFG_BAR_IS_MMIO(bar) (!(bar & 0x1))
 #define PCI_CFG_BAR_MMIO_ADDRMASK (~(uint64_t)0xF)
+
+#define PCI_CFG_BAR_TYPE_MASK 0x6u
+#define PCI_CFG_BAR_TYPE_64 0x4u
+#define PCI_CFG_BAR_IS_64(bar) (!((bar) & 0x1) && (((bar) & PCI_CFG_BAR_TYPE_MASK) == PCI_CFG_BAR_TYPE_64))
+
 
 
 enum pci_cfg {
@@ -73,4 +79,14 @@ pci_driver* get_pci_driver(uint16_t vendor_id,uint16_t  device_id);
 
 uint32_t pci_config_read_bar32(uint8_t bus, uint8_t device, uint8_t function, uint8_t index);
 uint64_t pci_config_read_bar64(uint8_t bus, uint8_t device, uint8_t function, uint8_t index);
+
 bool pci_config_is_bar_mmio(uint8_t bus, uint8_t device, uint8_t function, uint8_t index);
+bool pci_config_is_bar_64(uint8_t bus, uint8_t slot, uint8_t func, uint8_t index);
+
+
+
+uintptr_t pci_map_bar(
+    uint8_t bus, uint8_t device, uint8_t function,
+    uint8_t index, size_t pages, uint64_t pte_flags,
+    uint64_t* raw_bar_out
+);

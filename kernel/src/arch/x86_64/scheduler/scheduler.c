@@ -44,13 +44,13 @@ uint8_t task_switching_flag = 0;
 uint64_t tid_bitmap[_TID_BITMAP_SIZE] = {[0 ... _TID_BITMAP_SIZE-1] = 0xFFFFFFFFULL};
 int tid_bitmap_curr = 0;
 
-volatile uint32_t scheduler_lock = 0;
+volatile lock_t scheduler_lock = {0};
 
 
 bool tid0_used = false;
 
 tid_t _get_unused_tid() {
-    unsigned long irq_flags = spin_lock_irqsave(&scheduler_lock);
+    spin_lock(&scheduler_lock);
 
     tid_t result = (tid_t)-1;
 
@@ -73,7 +73,7 @@ tid_t _get_unused_tid() {
     }
 
 done:
-    spin_unlock_irqrestore(&scheduler_lock, irq_flags);
+    spin_unlock(&scheduler_lock);
     return result;
 }
 
@@ -83,9 +83,9 @@ void _free_tid(tid_t tid) {
 
     if (index >= _TID_BITMAP_SIZE) return;
 
-    unsigned long irq_flags = spin_lock_irqsave(&scheduler_lock);
+    spin_lock(&scheduler_lock);
     tid_bitmap[index] |= (1ULL << bit);
-    spin_unlock_irqrestore(&scheduler_lock, irq_flags);
+    spin_unlock(&scheduler_lock);
 }
 
 void* id_table[MAX_TID]; //NULL = unused
@@ -209,10 +209,10 @@ int kill_ktask(tcb_t* t) {
 
     Sys_log("ktask %u exited with code:%d\n", t->tid, t->exit_code);
 
-    unsigned long irq_flags = spin_lock_irqsave(&scheduler_lock);
+    spin_lock(&scheduler_lock);
     _unlink_thread(t);
     id_table_clear(t->tid);
-    spin_unlock_irqrestore(&scheduler_lock, irq_flags);
+    spin_unlock(&scheduler_lock);
 
     _free_tid(t->tid);
 
@@ -227,20 +227,20 @@ static void reaper_ktask() {
     while (true) {
         tcb_t* victim = NULL;
 
-        unsigned long irq_flags = spin_lock_irqsave(&scheduler_lock);
+        spin_lock(&scheduler_lock);
         struct hlist_node* n = scheduler_threads.first;
         while (n) {
             tcb_t* t = container_of(n, tcb_t, shed_list_node);
             if (t->state & TCB_STATE_DEAD) { victim = t; break; }
             n = n->next;
         }
-        spin_unlock_irqrestore(&scheduler_lock, irq_flags);
+        spin_unlock(&scheduler_lock);
 
         if (victim) { kill_ktask(victim); continue; }
 
         pcb_t* orphan = NULL;
         
-        irq_flags = spin_lock_irqsave(&scheduler_lock);
+        spin_lock(&scheduler_lock);
         
         struct hlist_node* pn = _scheduler_processes_list_head.first;
         while (pn) {
@@ -248,7 +248,7 @@ static void reaper_ktask() {
             if ((p->state & PCB_STATE_ZOMBIE) && !p->parent) { orphan = p; break; }
             pn = pn->next;
         }
-        spin_unlock_irqrestore(&scheduler_lock, irq_flags);
+        spin_unlock(&scheduler_lock);
 
         if (orphan) { reap_us_proc_threads(orphan); continue; }
 
@@ -306,7 +306,7 @@ int scheduler_init() {
     enable_scheduler();
 
 #if !DISABLE_REAPER_KTHREAD    
-    Sys_Debug("reaper tid = %04d", ktask_start(reaper_ktask, "reaper")->tid);
+    Sys_Debug("reaper tid = %04d\n", ktask_start(reaper_ktask, "reaper")->tid);
 #endif
 
     Sys_Success("Scheduler Inited\n");
@@ -631,7 +631,7 @@ pcb_t* new_usproc(pcb_t* parent, void* entry, char* name, physptr_t page_dir,
     main_thread->fs_base = 0;
     main_thread->gs_base = 0;
 
-    unsigned long irq_flags = spin_lock_irqsave(&scheduler_lock);
+    spin_lock(&scheduler_lock);
 
     hlist_add_head(&main_thread->proc_list_node, &proc->threads);
     hlist_add_head(&main_thread->shed_list_node, &scheduler_threads);
@@ -643,7 +643,7 @@ pcb_t* new_usproc(pcb_t* parent, void* entry, char* name, physptr_t page_dir,
     id_table_set_thread(main_thread->tid, main_thread);
 
     process_list_depth++;
-    spin_unlock_irqrestore(&scheduler_lock, irq_flags);
+    spin_unlock(&scheduler_lock);
 
     Sys_Success("task '%s': created sucesssfully\n", name);
     return proc;
@@ -660,10 +660,10 @@ static void _usthread_exit_locked(tcb_t* t, int exit_code) {
 void usthread_exit(tcb_t* t, int exit_code) {
     if (!t || t->process == kernel_proc) return;
 
-    unsigned long irq_flags = spin_lock_irqsave(&scheduler_lock);
-    if (t->state & TCB_STATE_ZOMBIE) { spin_unlock_irqrestore(&scheduler_lock, irq_flags); return; }
+    spin_lock(&scheduler_lock);
+    if (t->state & TCB_STATE_ZOMBIE) { spin_unlock(&scheduler_lock); return; }
     _usthread_exit_locked(t, exit_code);
-    spin_unlock_irqrestore(&scheduler_lock, irq_flags);
+    spin_unlock(&scheduler_lock);
 
     if (t->user_stack.top) {
         pmm_free_pages(ADDR_TO_PAGE(t->user_stack.top), ADDR_TO_PAGE(t->user_stack.size));
@@ -675,9 +675,9 @@ void usthread_exit(tcb_t* t, int exit_code) {
 void usproc_exit(pcb_t* proc, int exit_code) {
     if (!proc || proc == kernel_proc) return;
 
-    unsigned long irq_flags = spin_lock_irqsave(&scheduler_lock);
+    spin_lock(&scheduler_lock);
     if (proc->state & PCB_STATE_ZOMBIE) {
-        spin_unlock_irqrestore(&scheduler_lock, irq_flags);
+        spin_unlock(&scheduler_lock);
         return;
     }
 
@@ -690,7 +690,7 @@ void usproc_exit(pcb_t* proc, int exit_code) {
     }
     proc->exit_code = exit_code;
     proc->state     = PCB_STATE_ZOMBIE;
-    spin_unlock_irqrestore(&scheduler_lock, irq_flags);
+    spin_unlock(&scheduler_lock);
 
     for (tn = proc->threads.first; tn; tn = tn->next)
         container_of(tn, tcb_t, proc_list_node)->user_stack = (stack_t){0};
@@ -715,11 +715,11 @@ int reap_us_thread(tcb_t* t) {
 
     Sys_log("reaped thread %u (proc '%s') exit=%d\n", t->tid, proc->name, t->exit_code);
 
-    unsigned long irq_flags = spin_lock_irqsave(&scheduler_lock);
+    spin_lock(&scheduler_lock);
     hlist_del(&t->proc_list_node);
     id_table_clear(t->tid);
     bool proc_empty = (proc->threads.first == NULL);
-    spin_unlock_irqrestore(&scheduler_lock, irq_flags);
+    spin_unlock(&scheduler_lock);
 
     _free_tid(t->tid);
     page_kfree(t->kernel_stack.top, ADDR_TO_PAGE(t->kernel_stack.size));
@@ -742,12 +742,12 @@ int reap_us_proc(pcb_t* proc) {
         return -1;
     }
 
-    unsigned long irq_flags = spin_lock_irqsave(&scheduler_lock);
+    spin_lock(&scheduler_lock);
     hlist_del(&proc->proclist_node);
     if (proc->parent) hlist_del(&proc->siblings_list_node);
     process_list_depth--;
     id_table_clear(proc->pid);
-    spin_unlock_irqrestore(&scheduler_lock, irq_flags);
+    spin_unlock(&scheduler_lock);
 
     vmm_pagetable_free_owned(proc->cr3);  // safe now: nothing of this proc runs anymore
     _free_tid(proc->pid);
@@ -856,11 +856,11 @@ tcb_t* new_thread(pcb_t* proc, void* entry, uint16_t starting_state) {
         );
     }
 
-    unsigned long irq_flags = spin_lock_irqsave(&scheduler_lock);
+    spin_lock(&scheduler_lock);
     hlist_add_head(&new_thread->proc_list_node, &proc->threads);
     hlist_add_head(&new_thread->shed_list_node, &scheduler_threads);
     id_table_set_thread(new_thread->tid, new_thread);
-    spin_unlock_irqrestore(&scheduler_lock, irq_flags);
+    spin_unlock(&scheduler_lock);
 
     return new_thread;
 }
@@ -885,8 +885,7 @@ tcb_t* new_thread(pcb_t* proc, void* entry, uint16_t starting_state) {
 
 extern uint8_t fpu_enabled;
 void* sched_next_process_core(uint64_t saved_rsp) {
-    unsigned long irq_flags = try_lock_irqsave(&scheduler_lock);
-    if(!irq_flags) {
+    if (!try_lock(&scheduler_lock)) {
         return (void*)saved_rsp;//later would be other probably 
     }
     tcb_t* current = current_thread;
@@ -948,7 +947,7 @@ void* sched_next_process_core(uint64_t saved_rsp) {
 
     set_tss_sp(next->kernel_stack.bottom);
     
-    spin_unlock_irqrestore(&scheduler_lock, irq_flags);
+    spin_unlock(&scheduler_lock);
     
     return (void*)next->k_rsp;
 }
@@ -963,7 +962,7 @@ void yield_core(uintptr_t sp) {
 void _kernel_yield();
 
 void _yield() {
-    _kernel_yield();
+    if(task_switching_flag) _kernel_yield();
 }
 
 
@@ -1039,7 +1038,7 @@ void log_process_full(pcb_t* proc) {
     int n;
 
     cli();
-    unsigned long irq_flags = spin_lock_irqsave(&scheduler_lock);
+    spin_lock(&scheduler_lock);
 
     n = sprintf_(buf + off,
         "=================================================================================================\n"
@@ -1131,7 +1130,7 @@ void log_process_full(pcb_t* proc) {
 
     serial_write_string(buf);
 
-    spin_unlock_irqrestore(&scheduler_lock, irq_flags);
+    spin_unlock(&scheduler_lock);
     sti();
 }
 
