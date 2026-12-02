@@ -216,8 +216,8 @@ int init_blit_engine() {
 
 #define QWORD_ALIGN(n)  (((n) + 7u) & ~7u)
 #define BLIT_RING_SIZE   (BLIT_RINGBUFF_PAGE_COUNT * 4096u)
-#define RING_ADDR_MASK   0x001FFFFCu   // HEAD/TAIL offset bits [20:2]
-#define MI_NOOP          0u
+#define RING_ADDR_MASK   0x001FFFFCu   // [20:2]
+#define MI_NOOP 0u
 
 int ringbuff_push(uint32_t* data, size_t dwords_amount) {
     size_t padded = (dwords_amount + 1) & ~(size_t)1;       // stay qword aligned
