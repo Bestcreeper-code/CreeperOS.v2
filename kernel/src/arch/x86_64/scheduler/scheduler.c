@@ -385,7 +385,7 @@ static bool _setup_user_stack_args(void* k_stack_top, uint64_t u_stack_top,
     size_t argc_bytes = sizeof(uint64_t);
     size_t argv_bytes = (argc + 1) * sizeof(uint64_t);
     size_t envp_bytes = (envc + 1) * sizeof(uint64_t);
-    size_t auxv_bytes = 48 * sizeof(uint64_t); //margin to be safe
+    size_t auxv_bytes = 48 * sizeof(uint64_t); 
 
     size_t fixed_bytes = argc_bytes + argv_bytes + envp_bytes + auxv_bytes;
 
@@ -749,7 +749,8 @@ int reap_us_proc(pcb_t* proc) {
     id_table_clear(proc->pid);
     spin_unlock(&scheduler_lock);
 
-    vmm_pagetable_free_owned(proc->cr3);  // safe now: nothing of this proc runs anymore
+    vmm_pagetable_free_owned(proc->cr3);
+    
     _free_tid(proc->pid);
     kfree(proc->name);
     aligned_free(proc);// TOFIX
@@ -1147,76 +1148,3 @@ void kill_current_process(cpu_registers_t* regs, int exit_code, const char* reas
     usproc_exit(current_process, exit_code);
     for (;;) yield_core(regs->rsp);
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-// int signal_enter(tcb_t* t, process_stack_frame* frame, int signo,
-//                  uint64_t handler, uint64_t restorer) {
-//     if (!t || !frame || IS_KTHREAD(t) || t->in_signal) return -1;
-//     if ((frame->cs & 3) != 3) return -1;                  // only from ring 3
-//     if (!handler  || handler  >= USER_VADDR_LIMIT) return -1;
-//     if (!restorer || restorer >= USER_VADDR_LIMIT) return -1;
-
-//     // skip the red zone, align, then "push" the return address (= restorer)
-//     // so the handler's `ret` lands in the sigreturn stub.
-//     // at handler entry rsp % 16 == 8, as if a `call` had just happened.
-//     uint64_t sp = (frame->rsp - SIG_REDZONE_BYTES) & ~0xFULL;
-//     sp -= 8;
-//     if (sp < STACK_LOWER_USPACE_ADDR) return -1;
-
-//     *(uint64_t*)sp = restorer;        // only user write; add stac()/clac() if SMAP
-
-//     t->sig_saved_frame = *frame;
-//     t->sig_saved_mask  = t->signal_mask;
-//     t->in_signal       = 1;
-//     t->signal_mask    |= (1ULL << signo);   // block same signal inside handler
-
-//     frame->rip    = handler;
-//     frame->rsp    = sp;
-//     frame->rdi    = (uint64_t)signo;
-//     frame->rsi    = 0;
-//     frame->rdx    = 0;
-//     frame->rax    = 0;
-//     frame->rflags &= ~(RFLAGS_TF | RFLAGS_DF);
-//     return 0;
-// }
-
-// /* sigreturn syscall body. Returns the restored rax so the syscall exit path's
-//  * "store rax into frame" step doesn't clobber it. */
-// uint64_t signal_return(tcb_t* t, process_stack_frame* frame) {
-//     if (!t->in_signal) return (uint64_t)-1;   // frame untouched
-
-//     *frame         = t->sig_saved_frame;
-//     t->signal_mask = t->sig_saved_mask;
-//     t->in_signal   = 0;
-//     return frame->rax;
-// }
-
-// void signal_deliver_pending(process_stack_frame* frame) {
-//     tcb_t* t = current_thread;
-//     if (IS_KTHREAD(t) || t->in_signal) return;
-
-//     uint64_t pending = (t->recieved_thread_signals | t->claimed_process_signals)
-//                        & ~t->signal_mask;
-//     if (!pending) return;
-
-//     int signo = __builtin_ctzll(pending);
-//     void* h = t->process->signal_handlers_array[signo];
-//     if (!h) return;   // SIG_DFL handling goes here (ignore/kill)
-
-//     if (signal_enter(t, frame, signo, (uint64_t)h, t->process->signal_restorer) == 0) {
-//         t->recieved_thread_signals &= ~(1ULL << signo);
-//         // clear the process-level bit here too, per your claiming design
-//     }
-// }

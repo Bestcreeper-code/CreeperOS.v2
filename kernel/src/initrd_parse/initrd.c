@@ -15,10 +15,10 @@
 #include <limine.h>
 
 
-static struct tar_header **tar_file_headers = NULL;
+static struct tar_header** tar_file_headers = NULL;
 static int tar_file_count = 0;
 
-unsigned int get_tar_size(const char *in)
+unsigned int get_tar_size(const char* in)
 {
     unsigned int size  = 0;
     unsigned int count = 1;
@@ -33,7 +33,7 @@ static int count_tar_entries(uintptr_t address)
 {
     int count = 0;
     for (;;) {
-        struct tar_header *header = (struct tar_header *)address;
+        struct tar_header* header = (struct tar_header* )address;
 
         if (header->filename[0] == '\0')
             break;
@@ -55,7 +55,7 @@ int parse_tar(uintptr_t address)
         return 0;
     }
 
-    tar_file_headers = kmalloc(sizeof(struct tar_header *) * (total + 1));
+    tar_file_headers = kmalloc(sizeof(struct tar_header* ) * (total + 1));
     if (!tar_file_headers) {
         Sys_Error("Failed to allocate tar header table\n");
         return -E_NOMEM;
@@ -63,7 +63,7 @@ int parse_tar(uintptr_t address)
 
     int i;
     for (i = 0; i < total; i++) {
-        struct tar_header *header = (struct tar_header *)address;
+        struct tar_header* header = (struct tar_header* )address;
 
         if (header->filename[0] == '\0')
             break;
@@ -81,7 +81,7 @@ int parse_tar(uintptr_t address)
     return i;
 }
 
-static char* normalize_tar_path(char *name)
+static char* normalize_tar_path(char* name)
 {
     if (name[0] == '.' && name[1] == '/')
         memmove(name, name + 2, strlen(name + 2) + 1);
@@ -92,9 +92,9 @@ static char* normalize_tar_path(char *name)
     return name;
 }
 
-static struct dentry *ensure_parent_dirs(struct dentry *base, const char *path)
+static struct dentry* ensure_parent_dirs(struct dentry* base, const char* path)
 {
-    const char *slash = __builtin_strrchr(path, '/');
+    const char* slash = __builtin_strrchr(path, '/');
     if (!slash)
         return base;
 
@@ -106,7 +106,7 @@ static struct dentry *ensure_parent_dirs(struct dentry *base, const char *path)
     memcpy(dirpath, path, dir_len);
     dirpath[dir_len] = '\0';
 
-    struct dentry *dir = base;
+    struct dentry* dir = base;
     char component[256];
     size_t start = 0;
     size_t len = strlen(dirpath);
@@ -132,7 +132,7 @@ static struct dentry *ensure_parent_dirs(struct dentry *base, const char *path)
             return NULL;
         }
 
-        struct dentry *next = kpath_lookup(dir->inode, component);
+        struct dentry* next = kpath_lookup(dir->inode, component);
         if (!next) {
             Sys_Error("Failed to lookup initrd subdir '%s'\n", component);
             return NULL;
@@ -151,11 +151,11 @@ int initrd_init() {
         return -E_NOENT;
     }
 
-    struct limine_module_response *resp = limine_modules_req.response;
+    struct limine_module_response* resp = limine_modules_req.response;
 
-    struct limine_file *initrd = NULL;
+    struct limine_file* initrd = NULL;
     for (uint64_t i = 0; i < resp->module_count; i++) {
-        struct limine_file *f = resp->modules[i];
+        struct limine_file* f = resp->modules[i];
         if (f->string && __builtin_strcmp(f->string, "initrd") == 0) {
             initrd = f;
             break;
@@ -167,12 +167,12 @@ int initrd_init() {
         return -E_NOENT;
     }
 
-    char *initrd_data = (char *)initrd->address;
+    char* initrd_data = (char* )initrd->address;
     uintptr_t size    = initrd->size;
 
 #if INITRD_DEBUG
     Sys_Debug("[initrd vaddr] %p\n", initrd_data);
-    Sys_Debug("[initrd size]  %p\n", (void *)size);
+    Sys_Debug("[initrd size]  %p\n", (void* )size);
 #endif
 
     int nheaders = parse_tar((uintptr_t)initrd_data);
@@ -189,7 +189,7 @@ int initrd_init() {
         return res;
     }
 
-    struct dentry *dir_dentry = kpath_lookup(root_dentry->inode, "/initrd/");
+    struct dentry* dir_dentry = kpath_lookup(root_dentry->inode, "/initrd/");
     if (!dir_dentry) {
 #if INITRD_DEBUG
         Sys_Error("Failed to lookup initrd directory\n");
@@ -198,11 +198,11 @@ int initrd_init() {
     }
 
     for (int i = 0; i < nheaders; i++) {
-        struct tar_header *header = tar_file_headers[i];
+        struct tar_header* header = tar_file_headers[i];
         if (!header)
             break;
 
-        char *path = normalize_tar_path(header->filename);
+        char* path = normalize_tar_path(header->filename);
         size_t plen = strlen(path);
 
         if (plen == 0 || path[plen - 1] == '/')
@@ -212,17 +212,17 @@ int initrd_init() {
         Sys_Debug("File: %s, size: %u\n", path, get_tar_size(header->size));
 #endif
 
-        struct dentry *parent_dentry = ensure_parent_dirs(dir_dentry, path);
+        struct dentry* parent_dentry = ensure_parent_dirs(dir_dentry, path);
         if (!parent_dentry) {
             Sys_Error("Skipping '%s': could not create parent directories\n", path);
             continue;
         }
 
-        const char *slash = __builtin_strrchr(path, '/');
-        const char *leaf   = slash ? slash + 1 : path;
+        const char* slash = __builtin_strrchr(path, '/');
+        const char* leaf   = slash ? slash + 1 : path;
 
-        struct dentry *new_dentry = kmalloc(sizeof(struct dentry));
-        new_dentry->name   = (char *)leaf;
+        struct dentry* new_dentry = kmalloc(sizeof(struct dentry));
+        new_dentry->name   = (char* )leaf;
         new_dentry->parent = parent_dentry;
         new_dentry->inode  = NULL;
 
@@ -233,7 +233,7 @@ int initrd_init() {
             true
         );
 
-        struct ramfile_info *info = kmalloc(sizeof(struct ramfile_info));
+        struct ramfile_info* info = kmalloc(sizeof(struct ramfile_info));
         info->start = (uintptr_t)initrd_data
                          + ((uintptr_t)header - (uintptr_t)initrd_data)
                          + 512;

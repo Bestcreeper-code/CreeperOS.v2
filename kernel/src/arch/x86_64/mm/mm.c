@@ -172,7 +172,7 @@ void map_1g_pages(uint64_t* pml4, uintptr_t va, uintptr_t pa,
 
 
 
-static bool table_empty(uint64_t *table)
+static bool table_empty(uint64_t* table)
 {
     for (size_t i = 0; i < 512; i++) {
         if (table[i] & PTE_PRESENT)
@@ -183,21 +183,21 @@ static bool table_empty(uint64_t *table)
 }
 
 
-static void unmap_4k_nolock(uint64_t *pml4, uintptr_t va, bool free_phys)
+static void unmap_4k_nolock(uint64_t* pml4, uintptr_t va, bool free_phys)
 {
-    uint64_t *pml4e = &pml4[PML4_INDEX(va)];
+    uint64_t* pml4e = &pml4[PML4_INDEX(va)];
 
     if (!(*pml4e & PTE_PRESENT))
         return;
 
-    uint64_t *pdpt = PHYS_2_HHDM(*pml4e & PTE_ADDR_MASK);
-    uint64_t *pdpte = &pdpt[PDPT_INDEX(va)];
+    uint64_t* pdpt = PHYS_2_HHDM(*pml4e & PTE_ADDR_MASK);
+    uint64_t* pdpte = &pdpt[PDPT_INDEX(va)];
 
     if (!(*pdpte & PTE_PRESENT))
         return;
 
-    uint64_t *pd = PHYS_2_HHDM(*pdpte & PTE_ADDR_MASK);
-    uint64_t *pde = &pd[PD_INDEX(va)];
+    uint64_t* pd = PHYS_2_HHDM(*pdpte & PTE_ADDR_MASK);
+    uint64_t* pde = &pd[PD_INDEX(va)];
 
     if (!(*pde & PTE_PRESENT))
         return;
@@ -206,8 +206,8 @@ static void unmap_4k_nolock(uint64_t *pml4, uintptr_t va, bool free_phys)
     if (*pde & PTE_HUGE)
         return;
 
-    uint64_t *pt = PHYS_2_HHDM(*pde & PTE_ADDR_MASK);
-    uint64_t *pte = &pt[PT_INDEX(va)];
+    uint64_t* pt = PHYS_2_HHDM(*pde & PTE_ADDR_MASK);
+    uint64_t* pte = &pt[PT_INDEX(va)];
 
     if (!(*pte & PTE_PRESENT))
         return;
@@ -227,14 +227,14 @@ static void unmap_4k_nolock(uint64_t *pml4, uintptr_t va, bool free_phys)
         pmm_free((physptr_t)pa);
 }
 
-void unmap_4k(uint64_t *pml4, uintptr_t va)
+void unmap_4k(uint64_t* pml4, uintptr_t va)
 {
     unsigned long irq_flags = vmm_lock_acquire();
     unmap_4k_nolock(pml4, va, true);
     vmm_lock_release(irq_flags);
 }
 
-void unmap_4k_pages(uint64_t *pml4, uintptr_t va, size_t count)
+void unmap_4k_pages(uint64_t* pml4, uintptr_t va, size_t count)
 {
     unsigned long irq_flags = vmm_lock_acquire();
 

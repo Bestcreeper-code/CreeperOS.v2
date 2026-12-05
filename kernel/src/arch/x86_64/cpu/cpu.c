@@ -300,7 +300,6 @@ extern void isr31();  // Reserved
 
 void register_cpu_exceptions(){
     
-    /* CPU exceptions 0–31 — same as before, just 64-bit addresses */
     idt_set_gate(0, (uintptr_t)isr0, 0x08, 0x8E);  idt_set_allocated(0);
     idt_set_gate(1, (uintptr_t)isr1, 0x08, 0x8E);  idt_set_allocated(1);
     idt_set_gate(2, (uintptr_t)isr2, 0x08, 0x8E);  idt_set_allocated(2);

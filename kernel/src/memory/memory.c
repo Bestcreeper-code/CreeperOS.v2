@@ -449,12 +449,16 @@ void* krealloc_impl(void* ptr, size_t size) {
 #if MEM_DEBUG
     Sys_log("krealloc(%p, %zu)\n", ptr, size);
 #endif
-    heap_lock_acquire();
-    if (size == 0) { kfree(ptr); heap_lock_release(); return NULL; }
+    if (size == 0) { 
+        kfree(ptr);
+        return NULL;
+    }
     if (!ptr)       return kmalloc(size);
 
     void* new_ptr   = kmalloc(size);
-    if (!new_ptr) { heap_lock_release(); return NULL; }
+    if (!new_ptr) {
+        return NULL; 
+    }
 
     size_t old_len   = get_pter_size(ptr);
     size_t copy_size = (size < old_len) ? size : old_len;

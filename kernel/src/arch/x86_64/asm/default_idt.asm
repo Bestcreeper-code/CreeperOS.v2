@@ -26,11 +26,11 @@ irq_dummy_common_wrap:
     push r11
 
     ; align stack to 16 bytes 
-    sub  rsp, 8
+    sub rsp, 8
 
     call irq_dummy_common
 
-    add  rsp, 8
+    add rsp, 8
 
     ; restore registers 
     pop r11

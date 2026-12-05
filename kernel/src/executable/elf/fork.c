@@ -23,8 +23,7 @@ static inline uint64_t* _table_virt(uint64_t entry)
     return (uint64_t*)PHYS_2_HHDM(entry & PTE_ADDR_MASK);
 }
 
-// same walk as execve.c's helper, duplicated here since that one is
-// file-static -- returns the phys page backing 'va' in pml4, if present.
+
 static physptr_t _walk_leaf_phys(uint64_t* pml4, uintptr_t va, bool* out_owned)
 {
     uint32_t i4 = (va >> 39) & 0x1FF;

@@ -73,19 +73,6 @@ static const struct pci_device_mapping_entry pci_device_mappings_list[] = {
     { 0x8086, 0x100E, "Intel", "82540EM Gigabit NIC (e1000)"   },
     { 0x8086, 0x10D3, "Intel", "82574L Gigabit NIC (e1000e)"   },
     { 0x8086, 0x282A, "Intel", "SATA RST RAID Ctrl"            },
-    { 0x8086, 0x3482, "Intel", "LP LPC Ctrl"                   },
-    { 0x8086, 0x34A3, "Intel", "LP SMBus Ctrl"                 },
-    { 0x8086, 0x34A4, "Intel", "LP SPI Ctrl"                   },
-    { 0x8086, 0x34B4, "Intel", "LP PCIe Port #13"              },
-    { 0x8086, 0x34BD, "Intel", "LP PCIe Port #6"               },
-    { 0x8086, 0x34C8, "Intel", "LP SmartSound Audio"           },
-    { 0x8086, 0x34E0, "Intel", "LP Management Engine"          },
-    { 0x8086, 0x34E8, "Intel", "LP Serial IO I2C #0"           },
-    { 0x8086, 0x34E9, "Intel", "LP Serial IO I2C #1"           },
-    { 0x8086, 0x34ED, "Intel", "LP USB3 xHCI Ctrl"             },
-    { 0x8086, 0x34EF, "Intel", "LP DRAM Ctrl"                  },
-    { 0x8086, 0x34F0, "Intel", "LP CNVi WiFi"                  },
-    { 0x8086, 0x34FC, "Intel", "LP Sensor Hub"                 },
     { 0x8086, 0x8A03, "Intel", "Pwr/Thermal Ctrl"              },
     { 0x8086, 0x8A12, "Intel", "IceLake Host Bridge"           },
     { 0x8086, 0x8A13, "Intel", "Thunderbolt USB Ctrl"          },
@@ -140,12 +127,17 @@ static const struct pci_device_mapping_entry pci_device_mappings_list[] = {
 };
 
 const struct pci_device_mapping_entry* pci_device_lookup(uint16_t vendor_id, uint16_t device_id) {
-    for (size_t i = 0;
-         i < (sizeof(pci_device_mappings_list) / sizeof(pci_device_mappings_list[0])-1);
-         i++) {
-        if (pci_device_mappings_list[i].vendor_id == vendor_id &&
-            pci_device_mappings_list[i].device_id == device_id)
+    for (
+        size_t i = 0;
+        i < (sizeof(pci_device_mappings_list) / sizeof(pci_device_mappings_list[0])-1);
+        i++
+    ) {
+        if (
+            pci_device_mappings_list[i].vendor_id == vendor_id &&
+            pci_device_mappings_list[i].device_id == device_id
+        ) {
             return &pci_device_mappings_list[i];
+        }
     }
     return &pci_device_mappings_list[sizeof(pci_device_mappings_list) / sizeof(pci_device_mappings_list[0])];
 }
@@ -217,7 +209,7 @@ void check_device(uint8_t bus, uint8_t device) {
         driver->init(bus, device, function);
     }
 
-    //multifunction?
+    
     uint8_t header_type = get_header_type(bus, device, function);
     if ((header_type & 0x80) == 0)
         return;
@@ -239,7 +231,8 @@ void check_device(uint8_t bus, uint8_t device) {
             (uint32_t)v_id,
             devinfo ? devinfo->vendor_name : "unknown",
             (uint32_t)d_id,
-            devinfo ? devinfo->device_name : "unknown");
+            devinfo ? devinfo->device_name : "unknown"
+        );
 #endif
 
         pci_driver* driver = get_pci_driver(v_id, d_id);
