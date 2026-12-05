@@ -4,13 +4,12 @@
 #include "asm/asm.h"
 #include "debug/Logger.h"
 #include "defines/types.h"
-#include "drivers/GPU/Intel/HD_520/blit_cmds.h"
-#include "drivers/GPU/Intel/HD_520/hd_520.h"
+#include "drivers/GPU/Intel/Gen9_IGPU/gen9_igpu.h"
+#include "drivers/GPU/Intel/Gen9_IGPU/headers/blt_commands.h"
 #include "drivers/GPU/Intel/gtt.h"
 #include "drivers/drivers.h"
 #include "Flanterm/src/flanterm_backends/fb.h"
 #include "Flanterm/src/flanterm.h"
-// #include "executable/bin_exec/bin_exec.h"
 #include "executable/elf/elf.h"
 #include "initrd_parse/initrd.h"
 #include "interrupts/apic.h"
@@ -179,6 +178,10 @@ uint8_t test_image[] = {
     #embed "test_image.rgba"
 };
 
+uint8_t test_font[] = {
+    #embed "assets/ART.F16"
+};
+
 void kmain() {
     cli();
     
@@ -188,24 +191,19 @@ void kmain() {
     devfs_init();
 
     
-    // fs_init();
+    //fs_init();
     scheduler_init();
     k_ramfile_mkdir("/tmp", 0666);
+    
 #if !DISABLE_LOGGER_KTHREAD
     log_queue_init();
     tcb_t* klogger_tcb = ktask_start(_log_manager_thread, "klogger");
     if(!klogger_tcb){
         Sys_Error("couldn't init logger thread\n");
-        for(;;);
     }else {
         Sys_Success("klogger started as tid:%d\n", klogger_tcb->tid);
-        // for(;;);
     }
 #endif
-    // for(int i = 0; i < 22; i++){
-        //     hlt();
-        // }
-        
         
         
         
@@ -226,21 +224,120 @@ void kmain() {
     uint32_t pitch = framebuffer_request.response->framebuffers[0]->pitch;
     uint32_t width = framebuffer_request.response->framebuffers[0]->width;
     uint32_t height = framebuffer_request.response->framebuffers[0]->height;
-
-    uint32_t buff[XY_COLOR_BLT_DWORDS];
-    ringbuff_push(buff, blt_build_fill(buff, fb_gtt_addr, pitch, 0, 0, width, height, 0xFF000000));
     
-    texture tex = ggtt_load_texture(test_image, sizeof(test_image));
-
-    uint32_t buff2[XY_SRC_COPY_DWORDS];
-    ringbuff_push(buff2, blt_build_copy(buff2, fb_gtt_addr, pitch, 284, 100, tex.gttaddr, 2048, 0, 0,512,512));
+    flanterm_clear(ft_ctx, true);
+    
+    
+    
+    
+    
+    
+    {
+        #define FONT_GLYPHS 256
+        #define FONT_WIDTH  8
+        #define FONT_HEIGHT 16
+        #define FONT_GLYPH_SIZE 32
+    
+        static uint8_t font_blt[FONT_GLYPHS * FONT_GLYPH_SIZE];
+    
+        texture tex = ggtt_load_texture(test_image, sizeof(test_image));
+    
+        uint32_t buff[GFX9_XY_COLOR_BLT_length];
+        uint32_t buff2[GFX9_XY_SRC_COPY_BLT_length];
+        uint32_t mono_buff[GFX9_XY_MONO_SRC_COPY_BLT_length];
+    
+        /* Fill */
+        struct GFX9_XY_COLOR_BLT fill = {
+            .WriteAlpha = true,
+            .WriteRGB = true,
+            .ColorDepth = BLT_COLOR_DEPTH_32,
+            .RasterOperation = BLT_ROP_PATCOPY,
+            .DestinationPitch = pitch,
+            .DestinationX1 = 0,
+            .DestinationY1 = 0,
+            .DestinationX2 = width - 1,
+            .DestinationY2 = height - 1,
+            .DestinationBaseAddress = { .offset = (uint64_t)fb_gtt_addr },
+            .SolidPatternColor = 0xFF0000FF,
+        };
+        GFX9_XY_COLOR_BLT_pack(NULL, buff, &fill);
+        ringbuff_push(buff, GFX9_XY_COLOR_BLT_length);
+    
+        /* Two image copies (same cmd, different dest X) */
+        struct GFX9_XY_SRC_COPY_BLT blt = {
+            .WriteAlpha = true,
+            .WriteRGB = true,
+            .ColorDepth = BLT_COLOR_DEPTH_32,
+            .RasterOperation = BLT_ROP_SRCCOPY,
+            .DestinationPitch = pitch,
+            .DestinationX1 = 284,
+            .DestinationY1 = 200,
+            .DestinationX2 = 284 + 512,
+            .DestinationY2 = 200 + 512,
+            .DestinationBaseAddress = { .offset = (uint64_t)fb_gtt_addr },
+            .SourceX1 = 0,
+            .SourceY1 = 0,
+            .SourcePitch = 2048,
+            .SourceBaseAddress = { .offset = (uint64_t)tex.gttaddr },
+        };
+        GFX9_XY_SRC_COPY_BLT_pack(NULL, buff2, &blt);
+        ringbuff_push(buff2, GFX9_XY_SRC_COPY_BLT_length);
+    
+        blt.DestinationX1 = 884;
+        blt.DestinationX2 = 884 + 512;
+        GFX9_XY_SRC_COPY_BLT_pack(NULL, buff2, &blt);
+        ringbuff_push(buff2, GFX9_XY_SRC_COPY_BLT_length);
+    
+        /* Text */
+        for (int c = 0; c < FONT_GLYPHS; c++) {
+            for (int y = 0; y < FONT_HEIGHT; y++) {
+                font_blt[c * FONT_GLYPH_SIZE + y * 2] = test_font[c * FONT_HEIGHT + y];
+                font_blt[c * FONT_GLYPH_SIZE + y * 2 + 1] = 0;
+            }
+        }
+    
+        texture font_tex = ggtt_load_texture(font_blt, sizeof(font_blt));
+    
+        const char *text = "Hello HD 520!";
+        int start_x = 1420;
+        int start_y = 200;
+    
+        struct GFX9_XY_MONO_SRC_COPY_BLT mono = {
+            .WriteAlpha = true,
+            .WriteRGB = true,
+            .MonoSourceBitOffset = 0,
+            .ColorDepth = BLT_COLOR_DEPTH_32,
+            .RasterOperation = BLT_ROP_SRCCOPY,
+            .DestinationPitch = pitch,
+            .MonoSourceTransparent = true,
+            .DestinationY1 = start_y,
+            .DestinationY2 = start_y + FONT_HEIGHT,
+            .DestinationBaseAddress = { .offset = (uint64_t)fb_gtt_addr },
+            .BackgroundColor = 0x000000FF,
+            .ForegroundColor = 0xFFFFFFFF,
+        };
+    
+        for (int i = 0; text[i] != '\0'; i++) {
+            uint8_t c = (uint8_t)text[i];
+    
+            mono.DestinationX1 = start_x + i * FONT_WIDTH;
+            mono.DestinationX2 = start_x + (i + 1) * FONT_WIDTH;
+            mono.SourceBaseAddress =
+                (__gen_address_type){ .offset = (uint64_t)(font_tex.gttaddr + c * FONT_GLYPH_SIZE) };
+    
+            GFX9_XY_MONO_SRC_COPY_BLT_pack(NULL, mono_buff, &mono);
+            ringbuff_push(mono_buff, GFX9_XY_MONO_SRC_COPY_BLT_length);
+        }
+    
+        #undef FONT_GLYPHS
+        #undef FONT_WIDTH
+        #undef FONT_HEIGHT
+        #undef FONT_GLYPH_SIZE
+    }
     
 
-
-
-
+       
     hcf();
-    
     // load_elf_from_vfs("/initrd/test.elf",test_argv,test_envp);
     load_elf_from_vfs("/initrd/initshell.elf",test_argv,test_envp);
     

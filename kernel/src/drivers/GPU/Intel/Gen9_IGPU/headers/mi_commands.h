@@ -25,5 +25,5 @@ static inline size_t mi_build_flush_store(uint32_t* buff, gttptr_t addr, uint32_
     buff[1] = (uint32_t)addr | MI_FLUSH_DW_GTT;
     buff[2] = (uint32_t)(addr >> 32);
     buff[3] = value;
-    return MI_FLUSH_DW_DWORDS;
+    return MI_FLUSH_DW_DWORDS;ui
 }

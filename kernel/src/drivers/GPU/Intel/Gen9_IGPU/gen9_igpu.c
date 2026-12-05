@@ -1,10 +1,9 @@
-#include "hd_520.h"
+#include "gen9_igpu.h"
 #include "arch/mm.h"
 #include "asm/asm.h"
 #include "debug/Logger.h"
 #include "defines/mmio.h"
-#include "drivers/GPU/Intel/HD_520/blit_cmds.h"
-#include "drivers/GPU/Intel/HD_520/regs.h"
+#include "drivers/GPU/Intel/Gen9_IGPU/regs.h"
 #include "drivers/GPU/Intel/gtt.h"
 #include "drivers/GPU/Intel/igd.h"
 #include "drivers/PCI/pci.h"
@@ -17,6 +16,7 @@
 #include "timer/time.h"
 #include <stddef.h>
 #include <stdint.h>
+#include "headers/mesa/gen90.h"
 
 
 uint64_t gtt_mmio_addr_phys, gmadr_addr_phys;

@@ -3,7 +3,7 @@
 #include "debug/Logger.h"
 #include "defines/compiler_defs.h"
 #include "defines/container_of.h"
-#include "drivers/GPU/Intel/HD_520/hd_520.h"
+#include "drivers/GPU/Intel/Gen9_IGPU/gen9_igpu.h"
 #include "drivers/GPU/Intel/igd.h"
 #include "memory/freelist.h"
 #include "memory/pmm.h"

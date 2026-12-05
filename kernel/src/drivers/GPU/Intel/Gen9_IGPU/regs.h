@@ -1,6 +1,6 @@
 #pragma once
 
-#include "drivers/GPU/Intel/HD_520/hd_520.h"
+#include "drivers/GPU/Intel/Gen9_IGPU/gen9_igpu.h"
 #include <stdint.h>
 
 //bcs/blit
