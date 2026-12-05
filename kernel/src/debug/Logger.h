@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "config.h"
+#include "timer/timers.h"
 
 
 #define COM1_PORT 0x3F8  
@@ -14,33 +15,46 @@
 
 
 
-#define Sys_log_Pos(frmt , ...) sys_serial_logf(frmt, __FILE_NAME__, __func__, __LINE__ ,##__VA_ARGS__)
 
-#define Sys_log_NoPos(frmt , ...) sys_serial_logf(frmt, NULL, NULL, 0, ##__VA_ARGS__)
+
+#define Sys_log_Pos(frmt, ...)   sys_serial_logf(frmt, __FILE_NAME__, __func__, __LINE__, ##__VA_ARGS__)
+#define Sys_log_NoPos(frmt, ...) sys_serial_logf(frmt, NULL, NULL, 0, ##__VA_ARGS__)
+
+#if (LINUX_LOG_LARP)
+    #define SYS_FMT_DEBUG   ""
+    #define SYS_FMT_INFO    "         "
+    #define SYS_FMT_SUCCESS "[\e[1;32m  OK  \e[0m] "
+    #define SYS_FMT_WARNING "[\e[1;33m WARN \e[0m] "
+    #define SYS_FMT_ERROR   "[\e[1;31mFAILED\e[0m] "
+    #define SYS_FMT_FATAL   "[\e[1;31m  !!  \e[0m] "
+#else
+    #define SYS_FMT_DEBUG   "[\e[90mDEBUG\e[0m] "
+    #define SYS_FMT_INFO    "[\e[36mINFO\e[0m] "
+    #define SYS_FMT_SUCCESS "[\e[32mOK\e[0m] "
+    #define SYS_FMT_WARNING "[\e[93mWARNING\e[0m] "
+    #define SYS_FMT_ERROR   "[\e[31mERROR\e[0m] "
+    #define SYS_FMT_FATAL   "[\e[35mFATAL\e[0m] "
+#endif
+
 
 #if POS_DEBUG_LOGS
-
-#define Sys_log(frmt, ...) Sys_log_Pos(frmt, ##__VA_ARGS__)
-
-#define Sys_Debug(frmt, ...)   Sys_log_Pos("[\e[90mDEBUG\e[0m] "   frmt, ##__VA_ARGS__)
-#define Sys_Info(frmt, ...)    Sys_log_Pos("[\e[36mINFO\e[0m] "    frmt, ##__VA_ARGS__)
-#define Sys_Success(frmt, ...) Sys_log_Pos("[\e[32mOK\e[0m] " frmt, ##__VA_ARGS__)
-#define Sys_Warning(frmt, ...) Sys_log_Pos("[\e[93mWARNING\e[0m] " frmt, ##__VA_ARGS__)
-#define Sys_Error(frmt, ...)   Sys_log_Pos("[\e[31mERROR\e[0m] "   frmt, ##__VA_ARGS__)
-#define Sys_Fatal(frmt, ...)   Sys_log_Pos("[\e[35mFATAL\e[0m] "   frmt, ##__VA_ARGS__)
-
+    #define Sys_log(frmt, ...) Sys_log_Pos(frmt, ##__VA_ARGS__)
+    #define Sys_Debug(frmt, ...) Sys_log_Pos(SYS_FMT_DEBUG   frmt, ##__VA_ARGS__)
+    #define Sys_Info(frmt, ...) Sys_log_Pos(SYS_FMT_INFO    frmt, ##__VA_ARGS__)
+    #define Sys_Success(frmt, ...) Sys_log_Pos(SYS_FMT_SUCCESS frmt, ##__VA_ARGS__)
+    #define Sys_Warning(frmt, ...) Sys_log_Pos(SYS_FMT_WARNING frmt, ##__VA_ARGS__)
+    #define Sys_Error(frmt, ...) Sys_log_Pos(SYS_FMT_ERROR   frmt, ##__VA_ARGS__)
+    #define Sys_Fatal(frmt, ...) Sys_log_Pos(SYS_FMT_FATAL   frmt, ##__VA_ARGS__)
 #else
-
-#define Sys_log(frmt, ...) Sys_log_NoPos(frmt, ##__VA_ARGS__)
-
-#define Sys_Debug(frmt, ...)   Sys_log_NoPos("[\e[90mDEBUG\e[0m] \e[90m"   frmt ESC_RESET, ##__VA_ARGS__)
-#define Sys_Info(frmt, ...)    Sys_log_NoPos("[\e[36mINFO\e[0m] "    frmt, ##__VA_ARGS__)
-#define Sys_Success(frmt, ...) Sys_log_NoPos("[\e[32mOK\e[0m] "      frmt, ##__VA_ARGS__)
-#define Sys_Warning(frmt, ...) Sys_log_NoPos("[\e[93mWARNING\e[0m] " frmt, ##__VA_ARGS__)
-#define Sys_Error(frmt, ...)   Sys_log_NoPos("[\e[31mERROR\e[0m] "   frmt, ##__VA_ARGS__)
-#define Sys_Fatal(frmt, ...)   Sys_log_NoPos("[\e[35mFATAL\e[0m] "   frmt, ##__VA_ARGS__)
-
+    #define Sys_log(frmt, ...) Sys_log_NoPos(frmt, ##__VA_ARGS__)
+    #define Sys_Debug(frmt, ...) Sys_log_NoPos(SYS_FMT_DEBUG   "\e[90m" frmt ESC_RESET, ##__VA_ARGS__)
+    #define Sys_Info(frmt, ...) Sys_log_NoPos(SYS_FMT_INFO    frmt, ##__VA_ARGS__)
+    #define Sys_Success(frmt, ...) Sys_log_NoPos(SYS_FMT_SUCCESS frmt, ##__VA_ARGS__)
+    #define Sys_Warning(frmt, ...) Sys_log_NoPos(SYS_FMT_WARNING frmt, ##__VA_ARGS__)
+    #define Sys_Error(frmt, ...) Sys_log_NoPos(SYS_FMT_ERROR   frmt, ##__VA_ARGS__)
+    #define Sys_Fatal(frmt, ...) Sys_log_NoPos(SYS_FMT_FATAL   frmt, ##__VA_ARGS__)
 #endif
+
 
 
 

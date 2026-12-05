@@ -88,9 +88,7 @@ bool common_timer_dispatcher(timer_registery_id id, register_t sp) {
     }
 
     timer_dev* firing = devices_by_type[type][idx];
-    // if(!firing->freq)
-    //     Sys_log("%s  (%p)      curr:%s (%p)\n",
-    //         slot_sched.dev ? slot_sched.dev->name : "none", slot_sched.dev,firing->name, firing);
+    
     if (!firing)
         return false;
 

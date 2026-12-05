@@ -28,7 +28,7 @@ endif
 
 # User controllable flags.
 CFLAGS := -g -O2 -pipe
-CPPFLAGS := -DPRINTF_DISABLE_SUPPORT_FLOAT
+CPPFLAGS :=
 NASMFLAGS := -g -F dwarf
 LDFLAGS :=
 
@@ -69,6 +69,7 @@ override CFLAGS += \
     -fdata-sections \
     -fno-omit-frame-pointer \
     -Wno-attributes
+
 # Internal C preprocessor flags.
 override CPPFLAGS := \
     -I src \

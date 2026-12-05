@@ -299,7 +299,7 @@ void fs_tree(struct dentry* d, int depth){
     for(int i=0;i<depth;i++) Sys_log_NoPos("  ");
     
     
-    Sys_log_NoPos(d->name);
+    Sys_log_NoPos("%s", d->name);
     if(S_ISDIR(d->inode->i_mode)) Sys_log_NoPos("/");
     Sys_log_NoPos("\n");
 

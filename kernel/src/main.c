@@ -337,10 +337,10 @@ void kmain() {
     
 
        
-    hcf();
-    // load_elf_from_vfs("/initrd/test.elf",test_argv,test_envp);
-    load_elf_from_vfs("/initrd/initshell.elf",test_argv,test_envp);
     
-    for(;;) {}
+    load_elf_from_vfs("/initrd/initshell.elf",test_argv,test_envp);
+    for(;;) ;
+    // load_elf_from_vfs("/initrd/test.elf",test_argv,test_envp);
+    
     hcf();
 }

@@ -254,7 +254,6 @@ int ps2_kbd_init() {
 
     while (!(inb(0x64) & 0x01));
     uint8_t ack = inb(0x60);
-    Sys_Info("ACK: %02x\n", ack);
 
     struct input_device* kbd_dev = register_input_device(
         "PS/2 Keyboard",
