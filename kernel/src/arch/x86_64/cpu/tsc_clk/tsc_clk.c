@@ -57,19 +57,19 @@ int tsc_clk_init() {
     }
     
     
-    static timer_dev tsc_tim_dev;//no malloc at that point in boot
+    static timer_dev tsc_tim_dev;
 
     tsc_tim_dev.name = "tsc clock";
     tsc_tim_dev.freq = tsc_freq;
     tsc_tim_dev.gettime_us = tsc_gettime_us;
     tsc_tim_dev.type = TIMER_DEV_TIMESTAMP_COUNTER;
-    //vector/irq etc not needed since only sys time
+    
 
 
     timer_register(
         &tsc_tim_dev,
         TIMER_ROLE_SYSTEM_TIME,
-        0x7FFFFFFF//if it exists and is fine for use.. why not just use it since faster/simple
+        0x7FFFFFFF//aka force it 
     );
     return 0;
 }

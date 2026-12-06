@@ -14,7 +14,7 @@
 #define AHCI_DEBUG 1
 
 int ahci_init(uint8_t bus, uint8_t device, uint8_t function) {
-    Sys_Warning("AHCI_init called for (%u:%u.%u)", bus, device, function);
+    Sys_Warning("AHCI_init called for (%u:%u.%u)\n", bus, device, function);
     return 0;
 }
 

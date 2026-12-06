@@ -41,6 +41,6 @@ typedef struct {
     physptr_t phys;
     uint32_t width;
     uint32_t height;
-} texture;
+} gtt_obj;
 
-texture ggtt_load_texture(void* buffer, size_t size);
+gtt_obj ggtt_load_obj(void* buffer, size_t size);

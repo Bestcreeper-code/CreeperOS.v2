@@ -1,14 +1,17 @@
 #include "gen9_igpu.h"
+#include "Flanterm/src/flanterm.h"
 #include "arch/mm.h"
 #include "asm/asm.h"
 #include "debug/Logger.h"
 #include "defines/mmio.h"
+#include "drivers/GPU/Intel/Gen9_IGPU/flanterm/gpu_backend.h"
 #include "drivers/GPU/Intel/Gen9_IGPU/regs.h"
 #include "drivers/GPU/Intel/gtt.h"
 #include "drivers/GPU/Intel/igd.h"
 #include "drivers/PCI/pci.h"
 #include "drivers/PCI/pci_config_io.h"
 #include "drivers/drivers.h"
+#include "limine.h"
 #include "memory/pmm.h"
 #include "mm/mm_arch.h"
 #include "memops.h"
@@ -26,7 +29,7 @@ volatile ggtt_pte* ggtt_base;
 
 gttptr_t fb_gtt_addr = 0;
 
-
+volatile bool gen9_igpu_is_init = false;
 
 
 static int fb_gtt_lookup(void* virt, gttptr_t* out) {
@@ -242,8 +245,59 @@ int ringbuff_push(uint32_t* data, size_t dwords_amount) {
     return 0;
 }
 
+#define GLYPH_STRIDE 64
+uint8_t test_font[] = {
+    #embed "../../../../assets/ART.F16"
+};
+uint8_t blt_font[256 * GLYPH_STRIDE] __attribute__((aligned(64)));
 
-int hd520_init(uint8_t bus, uint8_t device, uint8_t function) {
+static int start_gpu_flanterm(void) {
+    Sys_Info("starting gpu accel flanterm\n");
+
+    extern struct flanterm_context *ft_ctx;
+
+    for (size_t glyph = 0; glyph < 256; glyph++) {
+        for (size_t y = 0; y < 16; y++) {
+            blt_font[glyph * GLYPH_STRIDE + y * 2] = test_font[glyph * 16 + y];
+            blt_font[glyph * GLYPH_STRIDE + y * 2 + 1] = 0;
+        }
+    }
+
+    gtt_obj font_gtt_tex = ggtt_load_obj(
+        blt_font,
+        sizeof(blt_font)
+    );
+
+    gttptr_t font_gtt_addr = font_gtt_tex.gttaddr;
+
+    if (!font_gtt_addr) {
+        Sys_Error("cannot alloc font gtt mappings");
+        return -1;
+    }
+
+
+
+    
+    
+        
+
+    struct limine_framebuffer* boot_fb = framebuffer_request.response->framebuffers[0];
+    flanterm_deinit(ft_ctx, NULL);
+    ft_ctx = flanterm_gen9_init(
+        fb_gtt_addr,
+        boot_fb->pitch,
+        font_gtt_addr,
+        8,
+        16,
+        boot_fb->width,
+        boot_fb->height
+    );
+    return 0;
+}
+
+
+
+int gen9_igpu_init(uint8_t bus, uint8_t device, uint8_t function) {
     gtt_mmio_addr_virt = (volatile uint32_t*)pci_map_bar(
         bus, device, function, IGD_BAR_GTTMMADR, GTTMMIO_PAGE_AMOUNT,
         MMIO_FLAGS, &gtt_mmio_addr_phys
@@ -315,9 +369,17 @@ int hd520_init(uint8_t bus, uint8_t device, uint8_t function) {
     init_blit_engine();
 
     Sys_Debug("gpu initialized?!?!?!!\n");
-    return 0;
+    gen9_igpu_is_init = true;
+    
+
+    int ret = start_gpu_flanterm();
+    if (ret == 0) {
+        Sys_Success("gpu flanterm init worked lfg\n");
+    }
+
+    return DRIVER_FINISHED;
 }
 
 REGISTER_PCI_DRIVER(
-    hd520_janky_ass_driver, hd520_init, 0x8086, 0x1916
+    gen9_igpu_janky_ass_driver, gen9_igpu_init, 0x8086, 0x1916
 );

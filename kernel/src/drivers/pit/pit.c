@@ -34,7 +34,6 @@ void pit_reset_int(timer_dev*) {
 
 
 int pit_init() {
-    Sys_log("initializing PIT\n");
 
     pit_timer_ticks_ms = 0;
     

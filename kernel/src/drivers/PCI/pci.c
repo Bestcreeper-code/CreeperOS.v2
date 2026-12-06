@@ -1,9 +1,10 @@
-    #include "pci.h"
+#include "pci.h"
 
 #include "arch/mm.h"
 #include "debug/Logger.h"
 #include "drivers/drivers.h"
 #include "pci_config_io.h"
+#include "config.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -194,7 +195,7 @@ void check_device(uint8_t bus, uint8_t device) {
     const struct pci_device_mapping_entry* devinfo =
         pci_device_lookup(vendor_id, device_id);
 
-    Sys_log("(%u:%u.%u) vendor_id=%04x (%s) dev_id=%04x (%s)\n",
+    Sys_Debug("(%u:%u.%u) vendor_id=%04x (%s) dev_id=%04x (%s)\n",
         (uint32_t)bus, (uint32_t)device, (uint32_t)function,
         (uint32_t)vendor_id,
         devinfo ? devinfo->vendor_name : "unknown",
@@ -204,10 +205,26 @@ void check_device(uint8_t bus, uint8_t device) {
 
     pci_driver* driver = get_pci_driver(vendor_id, device_id);
     if (driver) {
-        Sys_Info("calling driver %s for (%u:%u.%u)\n",
-            driver->name, bus, device, function);
+#if (LINUX_LOG_LARP)
+        int ret = driver->init(bus, device, function);
+
+        if (ret == DRIVER_DONE) {
+            Sys_Success("Started %s (%02x:%02x.%u).\n",
+                        driver->name, bus, device, function);
+        } else if (ret == DRIVER_FINISHED) {
+            Sys_Success("Finished %s (%02x:%02x.%u).\n",
+                        driver->name, bus, device, function);
+        } else {
+            Sys_Error("Failed to start %s (%02x:%02x.%u) (err %d).\n",
+                      driver->name, bus, device, function, ret);
+        }
+#else
+        Sys_Info("calling driver %s for (%02x:%02x.%u)\n",
+                 driver->name, bus, device, function);
         driver->init(bus, device, function);
+#endif
     }
+
 
     
     uint8_t header_type = get_header_type(bus, device, function);
@@ -226,7 +243,7 @@ void check_device(uint8_t bus, uint8_t device) {
         const struct pci_device_mapping_entry* devinfo =
             pci_device_lookup(v_id, d_id);
 
-        Sys_log("(%u:%u.%u) vendor_id=%04x (%s) dev_id=%04x (%s)\n",
+        Sys_Debug("(%u:%u.%u) vendor_id=%04x (%s) dev_id=%04x (%s)\n",
             (uint32_t)bus, (uint32_t)device, (uint32_t)function,
             (uint32_t)v_id,
             devinfo ? devinfo->vendor_name : "unknown",
@@ -237,25 +254,41 @@ void check_device(uint8_t bus, uint8_t device) {
 
         pci_driver* driver = get_pci_driver(v_id, d_id);
         if (driver) {
-            Sys_Info("calling driver %s for (%u:%u.%u)\n",
-                driver->name, bus, device, function);
-            driver->init(bus, device, function);
-        }
+#if (LINUX_LOG_LARP)
+                int ret = driver->init(bus, device, function);
+        
+                if (ret == DRIVER_DONE) {
+                    Sys_Success("Started %s (%02x:%02x.%u).\n",
+                                driver->name, bus, device, function);
+                } else if (ret == DRIVER_FINISHED) {
+                    Sys_Success("Finished %s (%02x:%02x.%u).\n",
+                                driver->name, bus, device, function);
+                } else {
+                    Sys_Error("Failed to start %s (%02x:%02x.%u) (err %d).\n",
+                                driver->name, bus, device, function, ret);
+                }
+#else
+                Sys_Info("calling driver %s for (%02x:%02x.%u)\n",
+                            driver->name, bus, device, function);
+                driver->init(bus, device, function);
+#endif
+            }
     }
 }
 
 
-REGISTER_DRIVER_DEV(pci, check_all_buses);
 int check_all_buses() {
     uint16_t bus;
     uint8_t device;
-
+    
     for (bus = 0; bus < 256; bus++) {
         for (device = 0; device < 32; device++) {
             check_device(bus, device);
         }
     }
+    return DRIVER_FINISHED;
 }
+REGISTER_DRIVER_DEV(pci_enum, check_all_buses);
 
 pci_driver* get_pci_driver(uint16_t vendor_id, uint16_t device_id){
     for(pci_driver* driver = __start_pci_drivers; 

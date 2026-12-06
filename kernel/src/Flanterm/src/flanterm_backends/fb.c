@@ -1580,6 +1580,8 @@ struct flanterm_context *flanterm_fb_init(
     _ctx->full_refresh = flanterm_fb_full_refresh;
     _ctx->deinit = flanterm_fb_deinit;
 
+    void flanterm_context_reinit(struct flanterm_context *ctx);
+    
     flanterm_context_reinit(_ctx);
     flanterm_fb_full_refresh(_ctx);
 

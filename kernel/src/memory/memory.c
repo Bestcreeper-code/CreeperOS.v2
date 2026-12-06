@@ -192,13 +192,14 @@ int init_allocator() {
         }
     }
 
-    Sys_log("k_allocator: seeded %d page(s) into heap region map:\n",
+    Sys_Debug("k_allocator: filled heap region map with %d pages:\n",
             k_mmap->free_region_count);
     for (int i = 0; i < k_mmap->free_region_count; i++) {
-        Sys_log("  [%d] va=0x%lx  len=0x%lx\n",
-                i,
-                k_mmap->free_regions[i].base_addr,
-                k_mmap->free_regions[i].length);
+        Sys_Debug("  [%d] va=0x%lx  len=0x%lx\n",
+            i,
+            k_mmap->free_regions[i].base_addr,
+            k_mmap->free_regions[i].length
+        );
     }
 
     return 0;

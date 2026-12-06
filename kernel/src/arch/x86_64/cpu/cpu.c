@@ -170,7 +170,7 @@ int cpu_log_specs(){
     unsigned int apic_id            = (ebx >> 16) & 0xFF;
     unsigned int initial_apic_id    = (ebx >> 24) & 0xFF;
 
-    Sys_Info(
+    Sys_Debug(
         "BRAND INDEX: %x CLFLUSH_LINE_SIZE: %x APIC_ID: %x INITIAL_APIC_ID: %x\n",
         brand_index,
         clflush_line_size,

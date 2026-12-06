@@ -7,6 +7,12 @@ typedef struct {
     int (*init)(void);
 } init_driver_t;
 
+typedef enum {
+    DRIVER_DONE = 0,
+    DRIVER_FINISHED = 1,
+    DRIVER_ERR = -1
+} driver_status_t;
+
 
 
 #define REGISTER_DRIVER_PHASE(d_name, init_f, phase) \
@@ -28,22 +34,37 @@ extern init_driver_t __start_late_drivers[], __stop_late_drivers[];
 
 int init_drivers(init_driver_t *start, init_driver_t *stop);
 
-#define core_init() \
-    Sys_Info("initing core drivers\n"); \
-    init_drivers(__start_core_drivers, __stop_core_drivers); \
-    Sys_Success("inited core drivers\n")
+static inline void run_init_stage(
+    const char* nonlinux_name, const char* linux_name,
+    const char* linux_target, init_driver_t* start,
+    init_driver_t* stop) {
+#if (LINUX_LOG_LARP)
+    Sys_Info("Starting %s...\n", linux_name);
+    init_drivers(start, stop);
+    Sys_Success("Reached target %s.\n", linux_target);
+#else
+    Sys_Info("initing %s\n", nonlinux_name);
+    init_drivers(start, stop);
+    Sys_Success("inited %s\n", nonlinux_name);
+#endif
+}
 
-#define dev_init() \
-    Sys_Info("initing dev drivers\n"); \
-    init_drivers(__start_dev_drivers, __stop_dev_drivers); \
-    Sys_Success("inited dev drivers\n")
+static inline void core_init() {
+    run_init_stage("core drivers", "Core Drivers", "Basic System",
+                   __start_core_drivers, __stop_core_drivers);
+}
 
-#define fs_init() \
-    Sys_Info("initing fs drivers\n"); \
-    init_drivers(__start_fs_drivers, __stop_fs_drivers); \
-    Sys_Success("inited fs drivers\n")
+static inline void dev_init() {
+    run_init_stage("dev drivers", "Device Drivers", "Local Devices",
+                   __start_dev_drivers, __stop_dev_drivers);
+}
 
-#define late_init() \
-    Sys_Info("initing late drivers\n"); \
-    init_drivers(__start_late_drivers, __stop_late_drivers); \
-    Sys_Success("inited late drivers\n")
+static inline void fs_init() {
+    run_init_stage("fs drivers", "File Systems", "Local File Systems",
+                   __start_fs_drivers, __stop_fs_drivers);
+}
+
+static inline void late_init() {
+    run_init_stage("late drivers", "Late Services", "Multi-User System",
+                   __start_late_drivers, __stop_late_drivers);
+}
