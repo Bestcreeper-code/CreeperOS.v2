@@ -27,7 +27,7 @@ ifeq ($(TOOLCHAIN),llvm)
 endif
 
 # User controllable flags.
-CFLAGS := -g -O2 -pipe
+CFLAGS := -g -O2 -pipe -Werror=missing-field-initializers
 CPPFLAGS :=
 NASMFLAGS := -g -F dwarf
 LDFLAGS :=

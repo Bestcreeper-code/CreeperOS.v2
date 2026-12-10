@@ -53,7 +53,7 @@ irq_dummy_common_wrap:
 %endrep
 
 
-section .data
+section .rodata
 global irq_stub_table
 irq_stub_table:
 %assign i 0
@@ -61,3 +61,6 @@ irq_stub_table:
     dq irq_stub_%+i
     %assign i i+1
 %endrep
+
+; src/arch/x86_64/asm/default_idt.asm:61: warning: 64-bit absolute section-crossing relocation [-w+reloc-abs-qword]
+; src/arch/x86_64/asm/default_idt.asm:61: warning: 64-bit absolute section-crossing relocation [-w+reloc-abs-qword]

@@ -633,7 +633,7 @@ static bool execute_c0(struct flanterm_context *ctx, uint8_t c) {
             } else if (y < ctx->rows - 1) {
                 ctx->set_cursor_pos(ctx, x, y + 1);
             }
-            return true;
+            // return true;
         case '\r':
             ctx->get_cursor_pos(ctx, &x, &y);
             ctx->set_cursor_pos(ctx, 0, y);

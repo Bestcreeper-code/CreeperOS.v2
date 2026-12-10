@@ -19,4 +19,7 @@ struct flanterm_gen9_context {
     size_t offset_x, offset_y;
     uint32_t fg, bg, saved_fg, saved_bg;
     size_t cursor_x, cursor_y, saved_x, saved_y;
+    
+    gpu_obj text_texture;
+    gpu_obj background_texture;
 };

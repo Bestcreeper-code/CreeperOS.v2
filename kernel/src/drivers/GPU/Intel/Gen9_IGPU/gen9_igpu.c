@@ -3,6 +3,7 @@
 #include "arch/mm.h"
 #include "asm/asm.h"
 #include "debug/Logger.h"
+#include "debug/panic.h"
 #include "defines/mmio.h"
 #include "drivers/GPU/Intel/Gen9_IGPU/flanterm/gpu_backend.h"
 #include "drivers/GPU/Intel/Gen9_IGPU/regs.h"
@@ -217,41 +218,88 @@ int init_blit_engine() {
 }
 
 
+
+
+
+
+
+
 #define QWORD_ALIGN(n)  (((n) + 7u) & ~7u)
 #define BLIT_RING_SIZE   (BLIT_RINGBUFF_PAGE_COUNT * 4096u)
 #define RING_ADDR_MASK   0x001FFFFCu   // [20:2]
 #define MI_NOOP 0u
 
-int ringbuff_push(uint32_t* data, size_t dwords_amount) {
-    size_t padded = (dwords_amount + 1) & ~(size_t)1;       // stay qword aligned
+
+
+int gen9_igpu_ringbuff_push(uint32_t* data, size_t dwords_amount, bool wait) {
+    size_t padded = (dwords_amount + 1) & ~(size_t)1;
     uint32_t bytes = padded * 4;
 
-    uint32_t head = igpu_mmio_read(BCS_RINGBUFF_HEAD) & RING_ADDR_MASK;
-    uint32_t tail = igpu_mmio_read(BCS_RINGBUFF_TAIL) & RING_ADDR_MASK;
-
-    uint32_t space = (head - tail - 8) & (BLIT_RING_SIZE - 1);  // keep 8B gap
-    if (bytes > space)
-        return -1;
+    uint32_t head, tail, space;
+    for (uint32_t spin = 0; ; spin++) {
+        head  = igpu_mmio_read(BCS_RINGBUFF_HEAD) & RING_ADDR_MASK;
+        tail  = igpu_mmio_read(BCS_RINGBUFF_TAIL) & RING_ADDR_MASK;
+        space = (head - tail - 8) & (BLIT_RING_SIZE - 1);
+        if (bytes <= space) break;
+        if (!wait) return -1;
+        if (spin > 10000000) {
+            panic("BCS ring stuck\n");
+            return -1;
+        }
+        cpu_relax();
+    }
 
     uint32_t idx  = tail / 4;
     uint32_t mask = BLIT_RING_SIZE / 4 - 1;
+    for (size_t i = 0; i < padded; i++)
+        blit_ring_virt[(idx + i) & mask] = (i < dwords_amount) ? data[i] : MI_NOOP;
 
-    for (size_t i = 0; i < padded; i++) {
-        uint32_t slot = (idx + i) & mask;
-        blit_ring_virt[slot] = (i < dwords_amount) ? data[i] : MI_NOOP;
-    }
-
+    __atomic_thread_fence(__ATOMIC_RELEASE);
     igpu_mmio_write(BCS_RINGBUFF_TAIL, (tail + bytes) & (BLIT_RING_SIZE - 1));
     return 0;
 }
 
+
+
+int gen9_igpu_batch_exec(gttptr_t addr, size_t dwords_amount, bool wait) {
+    
+    
+
+    struct GFX9_MI_BATCH_BUFFER_START batch_cmd = {
+        GFX9_MI_BATCH_BUFFER_START_header,
+
+        .AddressSpaceIndicator = ASI_GGTT,
+
+        .ResourceStreamerEnable = false,
+        .PredicationEnable = false,
+        .AddOffsetEnable = false,
+        .SecondLevelBatchBuffer = Firstlevelbatch,
+
+        .BatchBufferStartAddress = {addr},
+
+    };
+
+    uint32_t dwords[GFX9_MI_BATCH_BUFFER_START_length];
+    GFX9_MI_BATCH_BUFFER_START_pack(NULL, dwords, &batch_cmd);
+    return gen9_igpu_ringbuff_push(dwords, GFX9_MI_BATCH_BUFFER_START_length, wait);
+}
+
+
+
+
+
+
+
 #define GLYPH_STRIDE 64
-uint8_t test_font[] = {
+static uint8_t test_font[] = {
     #embed "../../../../assets/ART.F16"
+};
+static uint8_t test_bg[] = {
+    #embed "../../../../assets/bg.rgba"
 };
 uint8_t blt_font[256 * GLYPH_STRIDE] __attribute__((aligned(64)));
 
-static int start_gpu_flanterm(void) {
+static int start_gpu_flanterm() {
     Sys_Info("starting gpu accel flanterm\n");
 
     extern struct flanterm_context *ft_ctx;
@@ -263,7 +311,7 @@ static int start_gpu_flanterm(void) {
         }
     }
 
-    gtt_obj font_gtt_tex = ggtt_load_obj(
+    gpu_obj font_gtt_tex = ggtt_load_obj(
         blt_font,
         sizeof(blt_font)
     );
@@ -277,8 +325,12 @@ static int start_gpu_flanterm(void) {
 
 
 
-    
-    
+    gpu_obj bg_gtt_tex = ggtt_load_obj(
+        test_bg,
+        sizeof(test_bg)
+    );
+    bg_gtt_tex.width = 1920;
+    bg_gtt_tex.height = 1080;
         
 
     struct limine_framebuffer* boot_fb = framebuffer_request.response->framebuffers[0];
@@ -290,10 +342,15 @@ static int start_gpu_flanterm(void) {
         8,
         16,
         boot_fb->width,
-        boot_fb->height
+        boot_fb->height,
+        bg_gtt_tex
     );
+
+    
     return 0;
 }
+
+
 
 
 

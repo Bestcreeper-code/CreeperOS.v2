@@ -1,0 +1,632 @@
+diff --git a/kernel/GNUmakefile b/kernel/GNUmakefile
+index fc007c4..13ad462 100644
+--- a/kernel/GNUmakefile
++++ b/kernel/GNUmakefile
+@@ -27,7 +27,7 @@ ifeq ($(TOOLCHAIN),llvm)
+ endif
+ 
+ # User controllable flags.
+-CFLAGS := -g -O2 -pipe
++CFLAGS := -g -O2 -pipe -Werror=missing-field-initializers
+ CPPFLAGS :=
+ NASMFLAGS := -g -F dwarf
+ LDFLAGS :=
+diff --git a/kernel/src/Flanterm/src/flanterm.c b/kernel/src/Flanterm/src/flanterm.c
+index 7053b69..a53f38f 100644
+--- a/kernel/src/Flanterm/src/flanterm.c
++++ b/kernel/src/Flanterm/src/flanterm.c
+@@ -633,7 +633,7 @@ static bool execute_c0(struct flanterm_context *ctx, uint8_t c) {
+             } else if (y < ctx->rows - 1) {
+                 ctx->set_cursor_pos(ctx, x, y + 1);
+             }
+-            return true;
++            // return true;
+         case '\r':
+             ctx->get_cursor_pos(ctx, &x, &y);
+             ctx->set_cursor_pos(ctx, 0, y);
+diff --git a/kernel/src/arch/x86_64/asm/default_idt.asm b/kernel/src/arch/x86_64/asm/default_idt.asm
+index 98afd05..7423651 100644
+--- a/kernel/src/arch/x86_64/asm/default_idt.asm
++++ b/kernel/src/arch/x86_64/asm/default_idt.asm
+@@ -53,11 +53,14 @@ irq_dummy_common_wrap:
+ %endrep
+ 
+ 
+-section .data
++section .rodata
+ global irq_stub_table
+ irq_stub_table:
+ %assign i 0
+ %rep 256
+     dq irq_stub_%+i
+     %assign i i+1
+-%endrep
+\ No newline at end of file
++%endrep
++
++; src/arch/x86_64/asm/default_idt.asm:61: warning: 64-bit absolute section-crossing relocation [-w+reloc-abs-qword]
++; src/arch/x86_64/asm/default_idt.asm:61: warning: 64-bit absolute section-crossing relocation [-w+reloc-abs-qword]
+\ No newline at end of file
+diff --git a/kernel/src/drivers/GPU/Intel/Gen9_IGPU/flanterm/gpu_backend.c b/kernel/src/drivers/GPU/Intel/Gen9_IGPU/flanterm/gpu_backend.c
+index 7ad0ba3..9a1d998 100644
+--- a/kernel/src/drivers/GPU/Intel/Gen9_IGPU/flanterm/gpu_backend.c
++++ b/kernel/src/drivers/GPU/Intel/Gen9_IGPU/flanterm/gpu_backend.c
+@@ -24,6 +24,10 @@
+ #define DEFAULT_FG2 0xaaaaaa
+ #define DEFAULT_BG2 0x555555
+ 
++
++#define BLT_CHROMA_KEY_BLACK 0x000000
++#define BLT_CHROMA_MODE_SRC_KEY_SKIP 0
++
+ static const uint32_t ansi[8] = {0x000000,0xaa0000,0x00aa00,0xaa5500,0x0000aa,0xaa00aa,0x00aaaa,0xaaaaaa};
+ static const uint32_t ansi_bright[8] = {0x555555,0xff5555,0x55ff55,0xffff55,0x5555ff,0xff55ff,0x55ffff,0xffffff};
+ 
+@@ -36,13 +40,13 @@ static void color_blt(struct flanterm_gen9_context* ctx, size_t x, size_t y, siz
+         .DestinationPitch = ctx->pitch,
+         .DestinationX1 = x, .DestinationY1 = y,
+         .DestinationX2 = x + w, .DestinationY2 = y + h,
+-        .DestinationBaseAddress = ctx->dst,
++        .DestinationBaseAddress = {ctx->text_texture.gttaddr},
+         .SolidPatternColor = colour,
+     };
+ 
+     uint32_t dwords[GFX9_XY_COLOR_BLT_length];
+     GFX9_XY_COLOR_BLT_pack(NULL, dwords, &cmd);
+-    ringbuff_push(dwords, GFX9_XY_COLOR_BLT_length);
++    gen9_igpu_ringbuff_push(dwords, GFX9_XY_COLOR_BLT_length, true);
+ }
+ 
+ static void copy_blt(struct flanterm_gen9_context* ctx, size_t sx, size_t sy, size_t dx, size_t dy, size_t w, size_t h) {
+@@ -52,18 +56,67 @@ static void copy_blt(struct flanterm_gen9_context* ctx, size_t sx, size_t sy, si
+         .DestinationPitch = ctx->pitch,
+         .DestinationX1 = dx, .DestinationY1 = dy,
+         .DestinationX2 = dx + w, .DestinationY2 = dy + h,
+-        .DestinationBaseAddress = ctx->dst,
++        .DestinationBaseAddress = {ctx->text_texture.gttaddr},
+         .SourceX1 = sx, .SourceY1 = sy,
+         .SourcePitch = ctx->pitch,
+-        .SourceBaseAddress = ctx->dst,
++        .SourceBaseAddress = {ctx->text_texture.gttaddr},
+     };
+ 
+     uint32_t dwords[GFX9_XY_SRC_COPY_BLT_length];
+     GFX9_XY_SRC_COPY_BLT_pack(NULL, dwords, &cmd);
+-    ringbuff_push(dwords, GFX9_XY_SRC_COPY_BLT_length);
++    gen9_igpu_ringbuff_push(dwords, GFX9_XY_SRC_COPY_BLT_length, true);
++}
++
++
++
++static void composite_text(struct flanterm_gen9_context* ctx, size_t w, size_t h) {
++    struct GFX9_XY_SRC_COPY_CHROMA_BLT cmd = {
++        .WriteAlpha = true, .WriteRGB = true,
++        .TransparencyRangeMode = BLT_CHROMA_MODE_SRC_KEY_SKIP,
++        .ColorDepth = BLT_COLOR_DEPTH_32,
++        .RasterOperation = BLT_ROP_SRCCOPY,
++        .DestinationPitch = ctx->pitch,
++        .DestinationX1 = 0, .DestinationY1 = 0,
++        .DestinationX2 = w, .DestinationY2 = h,
++        .DestinationBaseAddress = {ctx->dst},
++        .SourceX1 = 0, .SourceY1 = 0,
++        .SourcePitch = ctx->pitch,
++        .SourceBaseAddress = {ctx->text_texture.gttaddr},
++        .TransparencyColorLow = BLT_CHROMA_KEY_BLACK,
++        .TransparencyColorHigh = BLT_CHROMA_KEY_BLACK,
++    };
++
++    uint32_t dwords[GFX9_XY_SRC_COPY_CHROMA_BLT_length];
++    GFX9_XY_SRC_COPY_CHROMA_BLT_pack(NULL, dwords, &cmd);
++    gen9_igpu_ringbuff_push(dwords, GFX9_XY_SRC_COPY_CHROMA_BLT_length, false);
+ }
+ 
+ 
++static void draw_bg(struct flanterm_gen9_context* ctx) {
++    struct GFX9_XY_SRC_COPY_BLT cmd = {
++        .WriteAlpha = true, .WriteRGB = true,
++        .ColorDepth = BLT_COLOR_DEPTH_32, 
++        .RasterOperation = BLT_ROP_SRCCOPY,
++
++        .DestinationPitch = ctx->pitch,
++        
++        .DestinationX1 = 0,
++        .DestinationY1 = 0,
++        .DestinationX2 = ctx->background_texture.width,
++        .DestinationY2 = ctx->background_texture.height,
++
++        .DestinationBaseAddress = {ctx->dst},
++
++        .SourceX1 = 0, .SourceY1 = 0,
++        .SourcePitch = ctx->pitch,
++        .SourceBaseAddress = {ctx->background_texture.gttaddr},
++    };
++
++    uint32_t dwords[GFX9_XY_SRC_COPY_BLT_length];
++    GFX9_XY_SRC_COPY_BLT_pack(NULL, dwords, &cmd);
++    gen9_igpu_ringbuff_push(dwords, GFX9_XY_SRC_COPY_BLT_length, false);
++}
++
+ static void mono_blt(struct flanterm_gen9_context* ctx, uint8_t col, size_t x, size_t y) {
+     struct GFX9_XY_MONO_SRC_COPY_BLT cmd = {
+         .WriteAlpha = true, .WriteRGB = true,
+@@ -74,15 +127,15 @@ static void mono_blt(struct flanterm_gen9_context* ctx, uint8_t col, size_t x, s
+         .DestinationPitch = ctx->pitch,
+         .DestinationX1 = x, .DestinationY1 = y,
+         .DestinationX2 = x + ctx->font_w, .DestinationY2 = y + ctx->font_h,
+-        .DestinationBaseAddress = ctx->dst,
+-        .SourceBaseAddress = ctx->font + ((uint64_t)col * GLYPH_STRIDE),
++        .DestinationBaseAddress = {ctx->text_texture.gttaddr},
++        .SourceBaseAddress = {ctx->font + ((uint64_t)col * GLYPH_STRIDE)},
+         .BackgroundColor = ctx->bg,
+         .ForegroundColor = ctx->fg,
+     };
+ 
+     uint32_t dwords[GFX9_XY_MONO_SRC_COPY_BLT_length];
+     GFX9_XY_MONO_SRC_COPY_BLT_pack(NULL, dwords, &cmd);
+-    ringbuff_push(dwords, GFX9_XY_MONO_SRC_COPY_BLT_length);
++    gen9_igpu_ringbuff_push(dwords, GFX9_XY_MONO_SRC_COPY_BLT_length, true);
+ }
+ 
+ static void blt_save_state(struct flanterm_context* _ctx) {
+@@ -184,7 +237,9 @@ static void blt_raw_putchar(struct flanterm_context* _ctx, uint8_t c) {
+ }
+ 
+ static void blt_flush(struct flanterm_context* _ctx) {
+-    (void)_ctx;
++    struct flanterm_gen9_context* ctx = (void*)_ctx;
++    draw_bg(ctx);
++    composite_text(ctx, ctx->background_texture.width, ctx->background_texture.height);
+ }
+ 
+ static void blt_set_fg(struct flanterm_context* _ctx, size_t i) 
+@@ -257,7 +312,8 @@ static void blt_deinit(struct flanterm_context* _ctx, void (*_free)(void*, size_
+ struct flanterm_context* flanterm_gen9_init(
+     gttptr_t dst, uint32_t pitch, gttptr_t font,
+     size_t font_w, size_t font_h,
+-    size_t width, size_t height
++    size_t width, size_t height, 
++    gpu_obj background_texture
+ ) {
+     if (font_w == 0 || font_h == 0 || width < font_w || height < font_h) return NULL;
+ 
+@@ -273,6 +329,8 @@ struct flanterm_context* flanterm_gen9_init(
+     ctx->font_h = font_h;
+     ctx->fg = ctx->saved_fg = DEFAULT_FG;
+     ctx->bg = ctx->saved_bg = DEFAULT_BG;
++    
++    ctx->background_texture = background_texture;
+ 
+     _ctx->cols = width / font_w;
+     _ctx->rows = height / font_h;
+@@ -303,6 +361,22 @@ struct flanterm_context* flanterm_gen9_init(
+     _ctx->full_refresh = blt_flush;
+     _ctx->deinit = blt_deinit;
+ 
++    
++
++    void* zero = kmalloc((size_t)pitch * height);
++
++    if (!zero) {
++        kfree(ctx);
++        return NULL;
++    }
++    memset(zero, 0, (size_t)pitch * height);
++
++    ctx->text_texture = ggtt_load_obj(zero, (size_t)pitch * height);
++    ctx->text_texture.width = width;
++    ctx->text_texture.height = height;
++
++    kfree(zero);
++
+     color_blt(ctx, 0, 0, width, height, DEFAULT_BG);
+     
+     flanterm_context_reinit(_ctx);
+diff --git a/kernel/src/drivers/GPU/Intel/Gen9_IGPU/flanterm/gpu_backend.h b/kernel/src/drivers/GPU/Intel/Gen9_IGPU/flanterm/gpu_backend.h
+index 2eb49eb..1d7ad3a 100644
+--- a/kernel/src/drivers/GPU/Intel/Gen9_IGPU/flanterm/gpu_backend.h
++++ b/kernel/src/drivers/GPU/Intel/Gen9_IGPU/flanterm/gpu_backend.h
+@@ -9,5 +9,6 @@
+ struct flanterm_context* flanterm_gen9_init(
+     gttptr_t dst, uint32_t pitch, gttptr_t font,
+     size_t font_w, size_t font_h,
+-    size_t width, size_t height
++    size_t width, size_t height,
++    gpu_obj background_texture
+ );
+\ No newline at end of file
+diff --git a/kernel/src/drivers/GPU/Intel/Gen9_IGPU/flanterm/gpu_backend_private.h b/kernel/src/drivers/GPU/Intel/Gen9_IGPU/flanterm/gpu_backend_private.h
+index ee656d9..a5099dd 100644
+--- a/kernel/src/drivers/GPU/Intel/Gen9_IGPU/flanterm/gpu_backend_private.h
++++ b/kernel/src/drivers/GPU/Intel/Gen9_IGPU/flanterm/gpu_backend_private.h
+@@ -19,4 +19,7 @@ struct flanterm_gen9_context {
+     size_t offset_x, offset_y;
+     uint32_t fg, bg, saved_fg, saved_bg;
+     size_t cursor_x, cursor_y, saved_x, saved_y;
++    
++    gpu_obj text_texture;
++    gpu_obj background_texture;
+ };
+\ No newline at end of file
+diff --git a/kernel/src/drivers/GPU/Intel/Gen9_IGPU/gen9_igpu.c b/kernel/src/drivers/GPU/Intel/Gen9_IGPU/gen9_igpu.c
+index c0d2e9b..aedf636 100644
+--- a/kernel/src/drivers/GPU/Intel/Gen9_IGPU/gen9_igpu.c
++++ b/kernel/src/drivers/GPU/Intel/Gen9_IGPU/gen9_igpu.c
+@@ -3,6 +3,7 @@
+ #include "arch/mm.h"
+ #include "asm/asm.h"
+ #include "debug/Logger.h"
++#include "debug/panic.h"
+ #include "defines/mmio.h"
+ #include "drivers/GPU/Intel/Gen9_IGPU/flanterm/gpu_backend.h"
+ #include "drivers/GPU/Intel/Gen9_IGPU/regs.h"
+@@ -217,41 +218,88 @@ int init_blit_engine() {
+ }
+ 
+ 
++
++
++
++
++
++
+ #define QWORD_ALIGN(n)  (((n) + 7u) & ~7u)
+ #define BLIT_RING_SIZE   (BLIT_RINGBUFF_PAGE_COUNT * 4096u)
+ #define RING_ADDR_MASK   0x001FFFFCu   // [20:2]
+ #define MI_NOOP 0u
+ 
+-int ringbuff_push(uint32_t* data, size_t dwords_amount) {
+-    size_t padded = (dwords_amount + 1) & ~(size_t)1;       // stay qword aligned
+-    uint32_t bytes = padded * 4;
+ 
+-    uint32_t head = igpu_mmio_read(BCS_RINGBUFF_HEAD) & RING_ADDR_MASK;
+-    uint32_t tail = igpu_mmio_read(BCS_RINGBUFF_TAIL) & RING_ADDR_MASK;
+ 
+-    uint32_t space = (head - tail - 8) & (BLIT_RING_SIZE - 1);  // keep 8B gap
+-    if (bytes > space)
+-        return -1;
++int gen9_igpu_ringbuff_push(uint32_t* data, size_t dwords_amount, bool wait) {
++    size_t padded = (dwords_amount + 1) & ~(size_t)1;
++    uint32_t bytes = padded * 4;
++
++    uint32_t head, tail, space;
++    for (uint32_t spin = 0; ; spin++) {
++        head  = igpu_mmio_read(BCS_RINGBUFF_HEAD) & RING_ADDR_MASK;
++        tail  = igpu_mmio_read(BCS_RINGBUFF_TAIL) & RING_ADDR_MASK;
++        space = (head - tail - 8) & (BLIT_RING_SIZE - 1);
++        if (bytes <= space) break;
++        if (!wait) return -1;
++        if (spin > 10000000) {
++            panic("BCS ring stuck\n");
++            return -1;
++        }
++        cpu_relax();
++    }
+ 
+     uint32_t idx  = tail / 4;
+     uint32_t mask = BLIT_RING_SIZE / 4 - 1;
++    for (size_t i = 0; i < padded; i++)
++        blit_ring_virt[(idx + i) & mask] = (i < dwords_amount) ? data[i] : MI_NOOP;
+ 
+-    for (size_t i = 0; i < padded; i++) {
+-        uint32_t slot = (idx + i) & mask;
+-        blit_ring_virt[slot] = (i < dwords_amount) ? data[i] : MI_NOOP;
+-    }
+-
++    __atomic_thread_fence(__ATOMIC_RELEASE);
+     igpu_mmio_write(BCS_RINGBUFF_TAIL, (tail + bytes) & (BLIT_RING_SIZE - 1));
+     return 0;
+ }
+ 
++
++
++int gen9_igpu_batch_exec(gttptr_t addr, size_t dwords_amount, bool wait) {
++    
++    
++
++    struct GFX9_MI_BATCH_BUFFER_START batch_cmd = {
++        GFX9_MI_BATCH_BUFFER_START_header,
++
++        .AddressSpaceIndicator = ASI_GGTT,
++
++        .ResourceStreamerEnable = false,
++        .PredicationEnable = false,
++        .AddOffsetEnable = false,
++        .SecondLevelBatchBuffer = Firstlevelbatch,
++
++        .BatchBufferStartAddress = {addr},
++
++    };
++
++    uint32_t dwords[GFX9_MI_BATCH_BUFFER_START_length];
++    GFX9_MI_BATCH_BUFFER_START_pack(NULL, dwords, &batch_cmd);
++    return gen9_igpu_ringbuff_push(dwords, GFX9_MI_BATCH_BUFFER_START_length, wait);
++}
++
++
++
++
++
++
++
+ #define GLYPH_STRIDE 64
+-uint8_t test_font[] = {
++static uint8_t test_font[] = {
+     #embed "../../../../assets/ART.F16"
+ };
++static uint8_t test_bg[] = {
++    #embed "../../../../assets/bg.rgba"
++};
+ uint8_t blt_font[256 * GLYPH_STRIDE] __attribute__((aligned(64)));
+ 
+-static int start_gpu_flanterm(void) {
++static int start_gpu_flanterm() {
+     Sys_Info("starting gpu accel flanterm\n");
+ 
+     extern struct flanterm_context *ft_ctx;
+@@ -263,7 +311,7 @@ static int start_gpu_flanterm(void) {
+         }
+     }
+ 
+-    gtt_obj font_gtt_tex = ggtt_load_obj(
++    gpu_obj font_gtt_tex = ggtt_load_obj(
+         blt_font,
+         sizeof(blt_font)
+     );
+@@ -277,8 +325,12 @@ static int start_gpu_flanterm(void) {
+ 
+ 
+ 
+-    
+-    
++    gpu_obj bg_gtt_tex = ggtt_load_obj(
++        test_bg,
++        sizeof(test_bg)
++    );
++    bg_gtt_tex.width = 1920;
++    bg_gtt_tex.height = 1080;
+         
+ 
+     struct limine_framebuffer* boot_fb = framebuffer_request.response->framebuffers[0];
+@@ -290,13 +342,18 @@ static int start_gpu_flanterm(void) {
+         8,
+         16,
+         boot_fb->width,
+-        boot_fb->height
++        boot_fb->height,
++        bg_gtt_tex
+     );
++
++    
+     return 0;
+ }
+ 
+ 
+ 
++
++
+ int gen9_igpu_init(uint8_t bus, uint8_t device, uint8_t function) {
+     gtt_mmio_addr_virt = (volatile uint32_t*)pci_map_bar(
+         bus, device, function, IGD_BAR_GTTMMADR, GTTMMIO_PAGE_AMOUNT,
+diff --git a/kernel/src/drivers/GPU/Intel/Gen9_IGPU/gen9_igpu.h b/kernel/src/drivers/GPU/Intel/Gen9_IGPU/gen9_igpu.h
+index f98dec5..cda8519 100644
+--- a/kernel/src/drivers/GPU/Intel/Gen9_IGPU/gen9_igpu.h
++++ b/kernel/src/drivers/GPU/Intel/Gen9_IGPU/gen9_igpu.h
+@@ -10,5 +10,6 @@ extern volatile ggtt_pte* ggtt_base;
+ extern gttptr_t fb_gtt_addr;
+ 
+ int gen9_igpu_init(uint8_t bus, uint8_t device, uint8_t function);
+-int ringbuff_push(uint32_t* data, size_t dwords_amount);
++int gen9_igpu_ringbuff_push(uint32_t* data, size_t dwords_amount, bool wait);
++int gen9_igpu_batch_exec(gttptr_t addr, size_t dwords_amount, bool wait);
+ extern volatile bool gen9_igpu_is_init;
+\ No newline at end of file
+diff --git a/kernel/src/drivers/GPU/Intel/Gen9_IGPU/gtt.c b/kernel/src/drivers/GPU/Intel/Gen9_IGPU/gtt.c
+index bad1a9d..295b58c 100644
+--- a/kernel/src/drivers/GPU/Intel/Gen9_IGPU/gtt.c
++++ b/kernel/src/drivers/GPU/Intel/Gen9_IGPU/gtt.c
+@@ -66,8 +66,8 @@ void ggtt_map_pages(gttptr_t pageptr, physptr_t phys_ptr, size_t count) {
+ 
+ 
+ 
+-gtt_obj ggtt_load_obj(void* buffer, size_t size) {
+-    gtt_obj tex = {0};
++gpu_obj ggtt_load_obj(void* buffer, size_t size) {
++    gpu_obj tex = {0};
+     size_t pages = (size + PAGE_SIZE_4K - 1) / PAGE_SIZE_4K;
+     if (!pages)
+         return tex;
+diff --git a/kernel/src/drivers/GPU/Intel/Gen9_IGPU/headers/blt_commands.h b/kernel/src/drivers/GPU/Intel/Gen9_IGPU/headers/blt_commands.h
+index 5c25039..77685d3 100644
+--- a/kernel/src/drivers/GPU/Intel/Gen9_IGPU/headers/blt_commands.h
++++ b/kernel/src/drivers/GPU/Intel/Gen9_IGPU/headers/blt_commands.h
+@@ -227,4 +227,70 @@ GFX9_XY_MONO_SRC_COPY_BLT_pack(__gen_user_data* data, void* restrict dst,
+ 
+    dw[8] = util_bitpack_uint(values->BackgroundColor, 0, 31);
+    dw[9] = util_bitpack_uint(values->ForegroundColor, 0, 31);
++}
++
++
++#define GFX9_XY_SRC_COPY_CHROMA_BLT_length 12
++struct GFX9_XY_SRC_COPY_CHROMA_BLT {
++   bool WriteAlpha;
++   bool WriteRGB;
++   uint32_t TransparencyRangeMode;
++   uint32_t ColorDepth;
++   uint32_t RasterOperation;
++   uint32_t DestinationPitch;
++   int32_t DestinationX1;
++   int32_t DestinationY1;
++   int32_t DestinationX2;
++   int32_t DestinationY2;
++   __gen_address_type DestinationBaseAddress;
++   int32_t SourceX1;
++   int32_t SourceY1;
++   uint32_t SourcePitch;
++   __gen_address_type SourceBaseAddress;
++   uint32_t TransparencyColorLow;
++   uint32_t TransparencyColorHigh;
++};
++
++static inline void
++GFX9_XY_SRC_COPY_CHROMA_BLT_pack(__gen_user_data* data, void* restrict dst,
++                                 const struct GFX9_XY_SRC_COPY_CHROMA_BLT* restrict values)
++{
++   uint32_t* restrict dw = dst;
++
++   dw[0] = BLT_XY_SRC_COPY_CHROMA_BLT | CMD_LEN(GFX9_XY_SRC_COPY_CHROMA_BLT_length) |
++      util_bitpack_uint(values->WriteRGB, 20, 20) |
++      util_bitpack_uint(values->WriteAlpha, 21, 21) |
++      util_bitpack_uint(values->TransparencyRangeMode, 17, 19);
++
++   dw[1] =
++      util_bitpack_uint(values->DestinationPitch, 0, 15) |
++      util_bitpack_uint(values->RasterOperation, 16, 23) |
++      util_bitpack_uint(values->ColorDepth, 24, 25);
++
++   dw[2] =
++      util_bitpack_sint(values->DestinationX1, 0, 15) |
++      util_bitpack_sint(values->DestinationY1, 16, 31);
++
++   dw[3] =
++      util_bitpack_sint(values->DestinationX2, 0, 15) |
++      util_bitpack_sint(values->DestinationY2, 16, 31);
++
++   const uint64_t dest_address =
++      __gen_address(data, &dw[4], values->DestinationBaseAddress, 0, 0, 63);
++   dw[4] = dest_address;
++   dw[5] = dest_address >> 32;
++
++   dw[6] =
++      util_bitpack_sint(values->SourceX1, 0, 15) |
++      util_bitpack_sint(values->SourceY1, 16, 31);
++
++   dw[7] = util_bitpack_uint(values->SourcePitch, 0, 15);
++
++   const uint64_t src_address =
++      __gen_address(data, &dw[8], values->SourceBaseAddress, 0, 0, 63);
++   dw[8] = src_address;
++   dw[9] = src_address >> 32;
++
++   dw[10] = util_bitpack_uint(values->TransparencyColorLow, 0, 31);
++   dw[11] = util_bitpack_uint(values->TransparencyColorHigh, 0, 31);
+ }
+\ No newline at end of file
+diff --git a/kernel/src/drivers/GPU/Intel/gtt.h b/kernel/src/drivers/GPU/Intel/gtt.h
+index 306080e..8ea0ddb 100644
+--- a/kernel/src/drivers/GPU/Intel/gtt.h
++++ b/kernel/src/drivers/GPU/Intel/gtt.h
+@@ -41,6 +41,6 @@ typedef struct {
+     physptr_t phys;
+     uint32_t width;
+     uint32_t height;
+-} gtt_obj;
++} gpu_obj;
+ 
+-gtt_obj ggtt_load_obj(void* buffer, size_t size);
+\ No newline at end of file
++gpu_obj ggtt_load_obj(void* buffer, size_t size);
+\ No newline at end of file
+diff --git a/kernel/src/printf/printf.c b/kernel/src/printf/printf.c
+index 8a700ad..a853a0f 100644
+--- a/kernel/src/printf/printf.c
++++ b/kernel/src/printf/printf.c
+@@ -34,6 +34,8 @@
+ #include <stdint.h>
+ 
+ #include "printf.h"
++#include "Flanterm/src/flanterm.h"
++#include "memory/memory.h"
+ 
+ 
+ // define this globally (e.g. gcc -DPRINTF_INCLUDE_CONFIG_H ...) to include the
+@@ -111,6 +113,7 @@
+ #define FLAGS_PRECISION (1U << 10U)
+ #define FLAGS_ADAPT_EXP (1U << 11U)
+ 
++extern struct flanterm_context* ft_ctx;
+ 
+ // import float.h for DBL_MAX
+ #if defined(PRINTF_SUPPORT_FLOAT)
+@@ -863,8 +866,7 @@ int printf_(const char* format, ...)
+ {
+   va_list va;
+   va_start(va, format);
+-  char buffer[1];
+-  const int ret = _vsnprintf(_out_char, buffer, (size_t)-1, format, va);
++  const int ret = vprintf_(format, va);
+   va_end(va);
+   return ret;
+ }
+@@ -890,10 +892,34 @@ int snprintf_(char* buffer, size_t count, const char* format, ...)
+ }
+ 
+ 
++#define PRINTF_STACK_BUF 512
++
+ int vprintf_(const char* format, va_list va)
+ {
+-  char buffer[1];
+-  return _vsnprintf(_out_char, buffer, (size_t)-1, format, va);
++  va_list va2;
++  va_copy(va2, va);
++
++  
++  const int len = _vsnprintf(_out_null, NULL, (size_t)-1, format, va2);
++  va_end(va2);
++
++  if (len <= 0 || !ft_ctx) return len;
++
++  
++  char  stack[PRINTF_STACK_BUF];
++  char* out = stack;
++
++  if ((size_t)len >= sizeof(stack)) {
++    out = kmalloc((size_t)len + 1U);
++    if (!out) return -1;
++  }
++
++  _vsnprintf(_out_buffer, out, (size_t)len + 1U, format, va);
++
++  flanterm_write(ft_ctx, out, (size_t)len);
++
++  if (out != stack) kfree(out);
++  return len;
+ }
+ 
+ 
+diff --git a/limine.conf b/limine.conf
+index 52e3891..73ed126 100644
+--- a/limine.conf
++++ b/limine.conf
+@@ -1,11 +1,12 @@
+ # Timeout in seconds that Limine will use before automatically booting.
+ timeout: 1
+-
+ # The entry name that will be displayed in the boot menu.
+ /CreeperOS
+     # We use the Limine boot protocol.
+     protocol: limine
+ 
++    resolution: 1920x1080
++
+     # Path to the kernel to boot. boot():/ represents the partition on which limine.conf is located.
+     path: boot():/boot/kernel
+     cmdline: debug
+diff --git a/toolchain/binutils-gdb b/toolchain/binutils-gdb
+--- a/toolchain/binutils-gdb
++++ b/toolchain/binutils-gdb
+@@ -1 +1 @@
+-Subproject commit 01cda542d59718b5d20d5f004a88a29c7f9230d5
++Subproject commit 01cda542d59718b5d20d5f004a88a29c7f9230d5-dirty
+diff --git a/toolchain/gcc b/toolchain/gcc
+--- a/toolchain/gcc
++++ b/toolchain/gcc
+@@ -1 +1 @@
+-Subproject commit 5f39942ffd6ad0ec21126d172ea883e3a3589dfc
++Subproject commit 5f39942ffd6ad0ec21126d172ea883e3a3589dfc-dirty
+diff --git a/toolchain/libc/mlibc b/toolchain/libc/mlibc
+--- a/toolchain/libc/mlibc
++++ b/toolchain/libc/mlibc
+@@ -1 +1 @@
+-Subproject commit f76c4c6cbdeff7c7c89f5d7d0d848d879dda6adc
++Subproject commit f76c4c6cbdeff7c7c89f5d7d0d848d879dda6adc-dirty

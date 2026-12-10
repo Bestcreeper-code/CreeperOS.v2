@@ -24,6 +24,10 @@
 #define DEFAULT_FG2 0xaaaaaa
 #define DEFAULT_BG2 0x555555
 
+
+#define BLT_CHROMA_KEY_BLACK 0x000000
+#define BLT_CHROMA_MODE_SRC_KEY_SKIP 0
+
 static const uint32_t ansi[8] = {0x000000,0xaa0000,0x00aa00,0xaa5500,0x0000aa,0xaa00aa,0x00aaaa,0xaaaaaa};
 static const uint32_t ansi_bright[8] = {0x555555,0xff5555,0x55ff55,0xffff55,0x5555ff,0xff55ff,0x55ffff,0xffffff};
 
@@ -36,13 +40,13 @@ static void color_blt(struct flanterm_gen9_context* ctx, size_t x, size_t y, siz
         .DestinationPitch = ctx->pitch,
         .DestinationX1 = x, .DestinationY1 = y,
         .DestinationX2 = x + w, .DestinationY2 = y + h,
-        .DestinationBaseAddress = ctx->dst,
+        .DestinationBaseAddress = {ctx->text_texture.gttaddr},
         .SolidPatternColor = colour,
     };
 
     uint32_t dwords[GFX9_XY_COLOR_BLT_length];
     GFX9_XY_COLOR_BLT_pack(NULL, dwords, &cmd);
-    ringbuff_push(dwords, GFX9_XY_COLOR_BLT_length);
+    gen9_igpu_ringbuff_push(dwords, GFX9_XY_COLOR_BLT_length, true);
 }
 
 static void copy_blt(struct flanterm_gen9_context* ctx, size_t sx, size_t sy, size_t dx, size_t dy, size_t w, size_t h) {
@@ -52,17 +56,66 @@ static void copy_blt(struct flanterm_gen9_context* ctx, size_t sx, size_t sy, si
         .DestinationPitch = ctx->pitch,
         .DestinationX1 = dx, .DestinationY1 = dy,
         .DestinationX2 = dx + w, .DestinationY2 = dy + h,
-        .DestinationBaseAddress = ctx->dst,
+        .DestinationBaseAddress = {ctx->text_texture.gttaddr},
         .SourceX1 = sx, .SourceY1 = sy,
         .SourcePitch = ctx->pitch,
-        .SourceBaseAddress = ctx->dst,
+        .SourceBaseAddress = {ctx->text_texture.gttaddr},
     };
 
     uint32_t dwords[GFX9_XY_SRC_COPY_BLT_length];
     GFX9_XY_SRC_COPY_BLT_pack(NULL, dwords, &cmd);
-    ringbuff_push(dwords, GFX9_XY_SRC_COPY_BLT_length);
+    gen9_igpu_ringbuff_push(dwords, GFX9_XY_SRC_COPY_BLT_length, true);
 }
 
+
+
+static void composite_text(struct flanterm_gen9_context* ctx, size_t w, size_t h) {
+    struct GFX9_XY_SRC_COPY_CHROMA_BLT cmd = {
+        .WriteAlpha = true, .WriteRGB = true,
+        .TransparencyRangeMode = BLT_CHROMA_MODE_SRC_KEY_SKIP,
+        .ColorDepth = BLT_COLOR_DEPTH_32,
+        .RasterOperation = BLT_ROP_SRCCOPY,
+        .DestinationPitch = ctx->pitch,
+        .DestinationX1 = 0, .DestinationY1 = 0,
+        .DestinationX2 = w, .DestinationY2 = h,
+        .DestinationBaseAddress = {ctx->dst},
+        .SourceX1 = 0, .SourceY1 = 0,
+        .SourcePitch = ctx->pitch,
+        .SourceBaseAddress = {ctx->text_texture.gttaddr},
+        .TransparencyColorLow = BLT_CHROMA_KEY_BLACK,
+        .TransparencyColorHigh = BLT_CHROMA_KEY_BLACK,
+    };
+
+    uint32_t dwords[GFX9_XY_SRC_COPY_CHROMA_BLT_length];
+    GFX9_XY_SRC_COPY_CHROMA_BLT_pack(NULL, dwords, &cmd);
+    gen9_igpu_ringbuff_push(dwords, GFX9_XY_SRC_COPY_CHROMA_BLT_length, false);
+}
+
+
+static void draw_bg(struct flanterm_gen9_context* ctx) {
+    struct GFX9_XY_SRC_COPY_BLT cmd = {
+        .WriteAlpha = true, .WriteRGB = true,
+        .ColorDepth = BLT_COLOR_DEPTH_32, 
+        .RasterOperation = BLT_ROP_SRCCOPY,
+
+        .DestinationPitch = ctx->pitch,
+        
+        .DestinationX1 = 0,
+        .DestinationY1 = 0,
+        .DestinationX2 = ctx->background_texture.width,
+        .DestinationY2 = ctx->background_texture.height,
+
+        .DestinationBaseAddress = {ctx->dst},
+
+        .SourceX1 = 0, .SourceY1 = 0,
+        .SourcePitch = ctx->pitch,
+        .SourceBaseAddress = {ctx->background_texture.gttaddr},
+    };
+
+    uint32_t dwords[GFX9_XY_SRC_COPY_BLT_length];
+    GFX9_XY_SRC_COPY_BLT_pack(NULL, dwords, &cmd);
+    gen9_igpu_ringbuff_push(dwords, GFX9_XY_SRC_COPY_BLT_length, false);
+}
 
 static void mono_blt(struct flanterm_gen9_context* ctx, uint8_t col, size_t x, size_t y) {
     struct GFX9_XY_MONO_SRC_COPY_BLT cmd = {
@@ -74,15 +127,15 @@ static void mono_blt(struct flanterm_gen9_context* ctx, uint8_t col, size_t x, s
         .DestinationPitch = ctx->pitch,
         .DestinationX1 = x, .DestinationY1 = y,
         .DestinationX2 = x + ctx->font_w, .DestinationY2 = y + ctx->font_h,
-        .DestinationBaseAddress = ctx->dst,
-        .SourceBaseAddress = ctx->font + ((uint64_t)col * GLYPH_STRIDE),
+        .DestinationBaseAddress = {ctx->text_texture.gttaddr},
+        .SourceBaseAddress = {ctx->font + ((uint64_t)col * GLYPH_STRIDE)},
         .BackgroundColor = ctx->bg,
         .ForegroundColor = ctx->fg,
     };
 
     uint32_t dwords[GFX9_XY_MONO_SRC_COPY_BLT_length];
     GFX9_XY_MONO_SRC_COPY_BLT_pack(NULL, dwords, &cmd);
-    ringbuff_push(dwords, GFX9_XY_MONO_SRC_COPY_BLT_length);
+    gen9_igpu_ringbuff_push(dwords, GFX9_XY_MONO_SRC_COPY_BLT_length, true);
 }
 
 static void blt_save_state(struct flanterm_context* _ctx) {
@@ -184,7 +237,9 @@ static void blt_raw_putchar(struct flanterm_context* _ctx, uint8_t c) {
 }
 
 static void blt_flush(struct flanterm_context* _ctx) {
-    (void)_ctx;
+    struct flanterm_gen9_context* ctx = (void*)_ctx;
+    draw_bg(ctx);
+    composite_text(ctx, ctx->background_texture.width, ctx->background_texture.height);
 }
 
 static void blt_set_fg(struct flanterm_context* _ctx, size_t i) 
@@ -257,7 +312,8 @@ static void blt_deinit(struct flanterm_context* _ctx, void (*_free)(void*, size_
 struct flanterm_context* flanterm_gen9_init(
     gttptr_t dst, uint32_t pitch, gttptr_t font,
     size_t font_w, size_t font_h,
-    size_t width, size_t height
+    size_t width, size_t height, 
+    gpu_obj background_texture
 ) {
     if (font_w == 0 || font_h == 0 || width < font_w || height < font_h) return NULL;
 
@@ -273,6 +329,8 @@ struct flanterm_context* flanterm_gen9_init(
     ctx->font_h = font_h;
     ctx->fg = ctx->saved_fg = DEFAULT_FG;
     ctx->bg = ctx->saved_bg = DEFAULT_BG;
+    
+    ctx->background_texture = background_texture;
 
     _ctx->cols = width / font_w;
     _ctx->rows = height / font_h;
@@ -302,6 +360,22 @@ struct flanterm_context* flanterm_gen9_init(
     _ctx->double_buffer_flush = blt_flush;
     _ctx->full_refresh = blt_flush;
     _ctx->deinit = blt_deinit;
+
+    
+
+    void* zero = kmalloc((size_t)pitch * height);
+
+    if (!zero) {
+        kfree(ctx);
+        return NULL;
+    }
+    memset(zero, 0, (size_t)pitch * height);
+
+    ctx->text_texture = ggtt_load_obj(zero, (size_t)pitch * height);
+    ctx->text_texture.width = width;
+    ctx->text_texture.height = height;
+
+    kfree(zero);
 
     color_blt(ctx, 0, 0, width, height, DEFAULT_BG);
     

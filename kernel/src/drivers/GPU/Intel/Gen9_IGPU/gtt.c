@@ -66,8 +66,8 @@ void ggtt_map_pages(gttptr_t pageptr, physptr_t phys_ptr, size_t count) {
 
 
 
-gtt_obj ggtt_load_obj(void* buffer, size_t size) {
-    gtt_obj tex = {0};
+gpu_obj ggtt_load_obj(void* buffer, size_t size) {
+    gpu_obj tex = {0};
     size_t pages = (size + PAGE_SIZE_4K - 1) / PAGE_SIZE_4K;
     if (!pages)
         return tex;

@@ -41,6 +41,6 @@ typedef struct {
     physptr_t phys;
     uint32_t width;
     uint32_t height;
-} gtt_obj;
+} gpu_obj;
 
-gtt_obj ggtt_load_obj(void* buffer, size_t size);
+gpu_obj ggtt_load_obj(void* buffer, size_t size);

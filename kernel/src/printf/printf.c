@@ -34,6 +34,8 @@
 #include <stdint.h>
 
 #include "printf.h"
+#include "Flanterm/src/flanterm.h"
+#include "memory/memory.h"
 
 
 // define this globally (e.g. gcc -DPRINTF_INCLUDE_CONFIG_H ...) to include the
@@ -111,6 +113,7 @@
 #define FLAGS_PRECISION (1U << 10U)
 #define FLAGS_ADAPT_EXP (1U << 11U)
 
+extern struct flanterm_context* ft_ctx;
 
 // import float.h for DBL_MAX
 #if defined(PRINTF_SUPPORT_FLOAT)
@@ -863,8 +866,7 @@ int printf_(const char* format, ...)
 {
   va_list va;
   va_start(va, format);
-  char buffer[1];
-  const int ret = _vsnprintf(_out_char, buffer, (size_t)-1, format, va);
+  const int ret = vprintf_(format, va);
   va_end(va);
   return ret;
 }
@@ -890,10 +892,34 @@ int snprintf_(char* buffer, size_t count, const char* format, ...)
 }
 
 
+#define PRINTF_STACK_BUF 512
+
 int vprintf_(const char* format, va_list va)
 {
-  char buffer[1];
-  return _vsnprintf(_out_char, buffer, (size_t)-1, format, va);
+  va_list va2;
+  va_copy(va2, va);
+
+  
+  const int len = _vsnprintf(_out_null, NULL, (size_t)-1, format, va2);
+  va_end(va2);
+
+  if (len <= 0 || !ft_ctx) return len;
+
+  
+  char  stack[PRINTF_STACK_BUF];
+  char* out = stack;
+
+  if ((size_t)len >= sizeof(stack)) {
+    out = kmalloc((size_t)len + 1U);
+    if (!out) return -1;
+  }
+
+  _vsnprintf(_out_buffer, out, (size_t)len + 1U, format, va);
+
+  flanterm_write(ft_ctx, out, (size_t)len);
+
+  if (out != stack) kfree(out);
+  return len;
 }
 
 
