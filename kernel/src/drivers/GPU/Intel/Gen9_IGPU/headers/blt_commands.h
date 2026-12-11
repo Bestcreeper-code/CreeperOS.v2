@@ -15,6 +15,8 @@
 #define BLT_ROP_PATCOPY 0xF0
 #define BLT_ROP_SRCCOPY 0xCC
 
+#define BLT_CHROMA_MODE_SRC_KEY_SKIP 1
+
 
 
 

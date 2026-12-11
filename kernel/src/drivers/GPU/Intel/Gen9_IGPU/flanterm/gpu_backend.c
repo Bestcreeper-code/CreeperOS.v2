@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include "defines/types.h"
 #include "drivers/GPU/Intel/Gen9_IGPU/gen9_igpu.h"
 #include "drivers/GPU/Intel/Gen9_IGPU/headers/blt_commands.h"
 #include "drivers/GPU/Intel/Gen9_IGPU/headers/mesa/workarounds.h"
@@ -9,6 +10,8 @@
 #include "drivers/GPU/Intel/gtt.h"
 #include "memops.h"
 #include "memory/memory.h"
+#include "scheduler/scheduler.h"
+#include "timer/time.h"
 
 
 
@@ -25,8 +28,6 @@
 #define DEFAULT_BG2 0x555555
 
 
-#define BLT_CHROMA_KEY_BLACK 0x000000
-#define BLT_CHROMA_MODE_SRC_KEY_SKIP 0
 
 static const uint32_t ansi[8] = {0x000000,0xaa0000,0x00aa00,0xaa5500,0x0000aa,0xaa00aa,0x00aaaa,0xaaaaaa};
 static const uint32_t ansi_bright[8] = {0x555555,0xff5555,0x55ff55,0xffff55,0x5555ff,0xff55ff,0x55ffff,0xffffff};
@@ -69,52 +70,38 @@ static void copy_blt(struct flanterm_gen9_context* ctx, size_t sx, size_t sy, si
 
 
 
-static void composite_text(struct flanterm_gen9_context* ctx, size_t w, size_t h) {
-    struct GFX9_XY_SRC_COPY_CHROMA_BLT cmd = {
+static void render(struct flanterm_gen9_context* ctx) {
+    size_t w = ctx->background_texture.width, h = ctx->background_texture.height;
+
+    struct GFX9_XY_SRC_COPY_BLT bg = {
+        .WriteAlpha = true, .WriteRGB = true,
+        .ColorDepth = BLT_COLOR_DEPTH_32,
+        .RasterOperation = BLT_ROP_SRCCOPY,
+        .DestinationPitch = ctx->pitch,
+        .DestinationX2 = w, .DestinationY2 = h,
+        .DestinationBaseAddress = {ctx->dst},
+        .SourcePitch = ctx->pitch,
+        .SourceBaseAddress = {ctx->background_texture.gttaddr},
+    };
+
+    struct GFX9_XY_SRC_COPY_CHROMA_BLT text = {
         .WriteAlpha = true, .WriteRGB = true,
         .TransparencyRangeMode = BLT_CHROMA_MODE_SRC_KEY_SKIP,
         .ColorDepth = BLT_COLOR_DEPTH_32,
         .RasterOperation = BLT_ROP_SRCCOPY,
         .DestinationPitch = ctx->pitch,
-        .DestinationX1 = 0, .DestinationY1 = 0,
         .DestinationX2 = w, .DestinationY2 = h,
         .DestinationBaseAddress = {ctx->dst},
-        .SourceX1 = 0, .SourceY1 = 0,
         .SourcePitch = ctx->pitch,
         .SourceBaseAddress = {ctx->text_texture.gttaddr},
-        .TransparencyColorLow = BLT_CHROMA_KEY_BLACK,
-        .TransparencyColorHigh = BLT_CHROMA_KEY_BLACK,
+        .TransparencyColorLow = DEFAULT_BG,
+        .TransparencyColorHigh = DEFAULT_BG,
     };
 
-    uint32_t dwords[GFX9_XY_SRC_COPY_CHROMA_BLT_length];
-    GFX9_XY_SRC_COPY_CHROMA_BLT_pack(NULL, dwords, &cmd);
-    gen9_igpu_ringbuff_push(dwords, GFX9_XY_SRC_COPY_CHROMA_BLT_length, false);
-}
-
-
-static void draw_bg(struct flanterm_gen9_context* ctx) {
-    struct GFX9_XY_SRC_COPY_BLT cmd = {
-        .WriteAlpha = true, .WriteRGB = true,
-        .ColorDepth = BLT_COLOR_DEPTH_32, 
-        .RasterOperation = BLT_ROP_SRCCOPY,
-
-        .DestinationPitch = ctx->pitch,
-        
-        .DestinationX1 = 0,
-        .DestinationY1 = 0,
-        .DestinationX2 = ctx->background_texture.width,
-        .DestinationY2 = ctx->background_texture.height,
-
-        .DestinationBaseAddress = {ctx->dst},
-
-        .SourceX1 = 0, .SourceY1 = 0,
-        .SourcePitch = ctx->pitch,
-        .SourceBaseAddress = {ctx->background_texture.gttaddr},
-    };
-
-    uint32_t dwords[GFX9_XY_SRC_COPY_BLT_length];
-    GFX9_XY_SRC_COPY_BLT_pack(NULL, dwords, &cmd);
-    gen9_igpu_ringbuff_push(dwords, GFX9_XY_SRC_COPY_BLT_length, false);
+    uint32_t dwords[GFX9_XY_SRC_COPY_BLT_length + GFX9_XY_SRC_COPY_CHROMA_BLT_length];
+    GFX9_XY_SRC_COPY_BLT_pack(NULL, dwords, &bg);
+    GFX9_XY_SRC_COPY_CHROMA_BLT_pack(NULL, dwords + GFX9_XY_SRC_COPY_BLT_length, &text);
+    gen9_igpu_ringbuff_push(dwords, GFX9_XY_SRC_COPY_BLT_length + GFX9_XY_SRC_COPY_CHROMA_BLT_length, true);
 }
 
 static void mono_blt(struct flanterm_gen9_context* ctx, uint8_t col, size_t x, size_t y) {
@@ -235,11 +222,21 @@ static void blt_raw_putchar(struct flanterm_context* _ctx, uint8_t c) {
     mono_blt(ctx, c, ctx->offset_x + ctx->cursor_x * ctx->font_w, ctx->offset_y + ctx->cursor_y * ctx->font_h);
     ctx->cursor_x++;
 }
-
+volatile bool dirty;
 static void blt_flush(struct flanterm_context* _ctx) {
-    struct flanterm_gen9_context* ctx = (void*)_ctx;
-    draw_bg(ctx);
-    composite_text(ctx, ctx->background_texture.width, ctx->background_texture.height);
+    dirty = true;
+}
+
+static void fb_flush_loop() {
+    extern struct flanterm_context* ft_ctx;
+    struct flanterm_gen9_context* ctx = (void*)ft_ctx;
+    while (true) {
+        if(dirty) {
+            dirty = false;
+            render(ctx);            
+        }
+        sleep_ms(4);
+    }
 }
 
 static void blt_set_fg(struct flanterm_context* _ctx, size_t i) 
@@ -382,7 +379,7 @@ struct flanterm_context* flanterm_gen9_init(
     flanterm_context_reinit(_ctx);
     blt_flush(_ctx);
 
-    
+    ktask_start(fb_flush_loop, "tty_updater");
 
     return _ctx;
 }

@@ -183,19 +183,7 @@ int initrd_init() {
     Sys_Debug("[initrd] %d entries found\n", nheaders);
 #endif
 
-    int res = kpath_mkdir(root_dentry->inode, "/initrd", 0777);
-    if (res < 0) {
-        Sys_Error("Failed to create initrd directory: %d\n", res);
-        return res;
-    }
-
-    struct dentry* dir_dentry = kpath_lookup(root_dentry->inode, "/initrd/");
-    if (!dir_dentry) {
-#if INITRD_DEBUG
-        Sys_Error("Failed to lookup initrd directory\n");
-#endif
-        return -E_NOENT;
-    }
+    struct dentry* dir_dentry = root_dentry;
 
     for (int i = 0; i < nheaders; i++) {
         struct tar_header* header = tar_file_headers[i];
