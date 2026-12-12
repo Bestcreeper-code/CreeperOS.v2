@@ -26,8 +26,15 @@
 #include "vfs/fs.h"
 #include "vfs/vfs.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+
+#define SYSCALL_DEBUG 2//1+ = raw args,2= specific syscall logs
+
+
+
 
 
 #define MSR_STAR            0xC0000081
@@ -132,136 +139,180 @@ ssize_t syscall_handler(
     register_t r9,  //arg6
     register_t rsp  //stack ptr
 ) {
+    current_thread->dbg_in_syscall = true;
 #if (SYSCALL_DEBUG)
-    Sys_Debug("syscall: rax=%#lx, rdi=%#lx, rsi=%#lx, rdx=%#lx, r10=%#lx, r8=%#lx, r9=%#lx, rsp=%#lx \n",
-        rax, rdi, rsi, rdx, r10, r8, r9, rsp);
+    Sys_Debug("(%s:%d)syscall: rax=%#lx, rdi=%#lx, rsi=%#lx, rdx=%#lx, r10=%#lx, r8=%#lx, r9=%#lx, rsp=%#lx \n",
+        current_process->name, current_thread->tid ,rax, rdi, rsi, rdx, r10, r8, r9, rsp);
 #endif
+
+    ssize_t ret;
 
     switch (rax) {
 
         case SYS_READ: // sys_read
-            return sys_read(rdi, (__user void*)rsi, rdx);
+            ret = sys_read(rdi, (__user void*)rsi, rdx);
+            break;
 
         case SYS_WRITE: // sys_write
-            return sys_write(rdi, (const __user void*)rsi, rdx);
+            ret = sys_write(rdi, (const __user void*)rsi, rdx);
+            break;
 
         case SYS_OPEN: // sys_open
-            return sys_open((const __user char*)rdi, rsi, rdx);
+            ret = sys_open((const __user char*)rdi, rsi, rdx);
+            break;
 
         case SYS_CLOSE: // sys_close
-            return sys_close(rdi);
+            ret = sys_close(rdi);
+            break;
 
         case SYS_LSEEK:
-            return sys_lseek(rdi, rsi, rdx);
+            ret = sys_lseek(rdi, rsi, rdx);
+            break;
         
         case SYS_MPROTECT:
-            return sys_mprotect(rdi, rsi, rdx);
+            ret = sys_mprotect(rdi, rsi, rdx);
+            break;
         
         case SYS_MUNMAP:
-            return sys_munmap(rdi, rsi);
+            ret = sys_munmap(rdi, rsi);
+            break;
 
         case SYS_BRK:
-            return sys_brk(rdi);
+            ret = sys_brk(rdi);
+            break;
         
         case SYS_ACCESS: // sys_access
-            return sys_access((const __user char*)rdi, rsi);
+            ret = sys_access((const __user char*)rdi, rsi);
+            break;
 
         case SYS_SCHED_YIELD: // sys_sched_yield
             yield_core(rsp);
-            return 0;
+            ret = 0;
+            break;
 
         case SYS_DUP: // sys_dup
-            return sys_dup(rdi);
+            ret = sys_dup(rdi);
+            break;
 
         case SYS_DUP2: // sys_dup2
-            return sys_dup2(rdi, rsi);
+            ret = sys_dup2(rdi, rsi);
+            break;
 
         case SYS_GETPID:
-            return sys_getpid();
+            ret = sys_getpid();
+            break;
             
         case SYS_FORK:
-            return sys_fork(rsp);
+            ret = sys_fork(rsp);
+            break;
             
         case SYS_EXECVE:
-            return sys_execve(
+            ret = sys_execve(
                 (const __user char* )rdi,
                 (const __user char**)rsi,
                 (const __user char**)rdx,
                 rsp
             );
+            break;
             
         case SYS_EXIT: // sys_exit
             sys_exit(rdi, rsp);
-            //i swear... if that returns there is a big issue
-            return 0;
+            //i swear... if that ret =s there is a big issue
+            ret = 0;
+            break;
+
         case SYS_WAIT4: // sys_wait4
-            return sys_wait4(rdi, (__user int*)rsi, rdx, (__user void*)r10, rsp);
+            ret = sys_wait4(rdi, (__user int*)rsi, rdx, (__user void*)r10, rsp);
+            break;
             
         case SYS_UNAME:
-            return sys_uname((__user struct utsname*)rdi);
+            ret = sys_uname((__user struct utsname*)rdi);
+            break;
 
         case SYS_GETCWD:
-            return (ssize_t)sys_getcwd((__user char*)rdi, rsi);
+            ret = (ssize_t)sys_getcwd((__user char*)rdi, rsi);
+            break;
 
         case SYS_CHDIR: // sys_chdir
-            return sys_chdir((const __user char*)rdi);
+            ret = sys_chdir((const __user char*)rdi);
+            break;
             
         case SYS_MKDIR: // sys_mkdir
-            return sys_mkdir((const __user char*)rdi, rsi);
+            ret = sys_mkdir((const __user char*)rdi, rsi);
+            break;
 
         case SYS_RMDIR: // sys_rmdir
-            return sys_rmdir((const __user char*)rdi);
+            ret = sys_rmdir((const __user char*)rdi);
+            break;
 
         case SYS_CREATE: // sys_creat
-            return sys_create((const __user char*)rdi, rsi);
+            ret = sys_create((const __user char*)rdi, rsi);
+            break;
 
         case SYS_UNLINK: // sys_unlink
-            return sys_unlink((const __user char*)rdi);
+            ret = sys_unlink((const __user char*)rdi);
+            break;
         
         case SYS_GETUID:
-            return sys_getuid();
+            ret = sys_getuid();
+            break;
 
         case SYS_GETGID:
-            return sys_getgid();
+            ret = sys_getgid();
+            break;
 
         case SYS_SETUID:
-            return sys_setuid(rdi);
+            ret = sys_setuid(rdi);
+            break;
 
         case SYS_SETGID:
-            return sys_setgid(rdi);
+            ret = sys_setgid(rdi);
+            break;
            
         case SYS_GETGROUPS: 
-            return sys_getgroups((size_t)rdi, (__user gid_t*)rsi);
+            ret = sys_getgroups((size_t)rdi, (__user gid_t*)rsi);
+            break;
 
         case SYS_SETGROUPS: 
-            return sys_getgroups((size_t)rdi, (__user gid_t*)rsi);
+            ret = sys_getgroups((size_t)rdi, (__user gid_t*)rsi);
+            break;
 
         case SYS_ARCH_PRCTL:
-            return sys_arch_prctl(rdi, (unsigned long*) rsi);
+            ret = sys_arch_prctl(rdi, (unsigned long*) rsi);
+            break;
         case SYS_GETTID:
-            return sys_gettid();
+            ret = sys_gettid();
+            break;
 
         case SYS_GETDENTS64: // sys_getdents64
-            return sys_getdents64(rdi, (__user void*)rsi, rdx);
+            ret = sys_getdents64(rdi, (__user void*)rsi, rdx);
+            break;
         
         case SYS_CLOCK_GETTIME:
-            return sys_clock_gettime(rdi, (__user timespec*)rsi);
+            ret = sys_clock_gettime(rdi, (__user timespec*)rsi);
+            break;
 
         case SYS_OPENAT: // sys_openat
-            return sys_openat(rdi, (const __user char*)rsi, rdx, r10);
+            ret = sys_openat(rdi, (const __user char*)rsi, rdx, r10);
+            break;
 
         case SYS_MKDIRAT: // sys_mkdirat
-            return sys_mkdirat(rdi, (const __user char*)rsi, rdx);
+            ret = sys_mkdirat(rdi, (const __user char*)rsi, rdx);
+            break;
 
         case SYS_UNLINKAT: // sys_unlinkat
-            return sys_unlinkat(rdi, (const __user char*)rsi, rdx);
+            ret = sys_unlinkat(rdi, (const __user char*)rsi, rdx);
+            break;
         
         default:
 #if (SYSCALL_DEBUG)
             Sys_Error("Unknown syscall: %lx\n", rax);
 #endif
-            return -E_INVAL;
+            ret = -E_INVAL;
     }
+    
+    current_thread->dbg_in_syscall = false;
+    return ret;
 }
 
 

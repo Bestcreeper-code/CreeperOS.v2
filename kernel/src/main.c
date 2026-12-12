@@ -127,6 +127,7 @@ void kmain() {
     sti();
     
     char* test_argv[] = {
+        "/usr/bin/dash",
         NULL
     };
     
@@ -134,10 +135,7 @@ void kmain() {
         NULL
     };
     
-    uint32_t pitch = framebuffer_request.response->framebuffers[0]->pitch;
-    uint32_t width = framebuffer_request.response->framebuffers[0]->width;
-    uint32_t height = framebuffer_request.response->framebuffers[0]->height;
-    
+
     
     
     
@@ -147,7 +145,8 @@ void kmain() {
 
        
     
-    load_elf_from_vfs("/initrd/initshell.elf",test_argv,test_envp);
+    load_elf_from_vfs("/usr/bin/dash",test_argv,test_envp);
+    load_elf_from_vfs("/initshell.elf",test_argv,test_envp);
     for(;;) ;
     // load_elf_from_vfs("/initrd/test.elf",test_argv,test_envp);
     

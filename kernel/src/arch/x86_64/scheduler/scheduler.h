@@ -140,6 +140,8 @@ typedef struct tcb {
 
     process_stack_frame sig_saved_frame;
     bool in_signal;
+    
+    bool dbg_in_syscall;
 
 }GCC_ATTR((aligned(16))) tcb_t;
 

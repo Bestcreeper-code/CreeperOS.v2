@@ -124,12 +124,14 @@ static void _log_process_tree_recursive(pcb_t* p, const char* prefix, bool is_la
         tcb_t* t = container_of(tn, tcb_t, proc_list_node);
         bool thread_is_last = (tn->next == NULL);
 
-        Sys_log("%s%s  %s tid=%u [%s]\n",
+        Sys_log("%s%s  %s tid=%u [%s] [%c]\n",
                 prefix,
                 is_last ? "   " : "|  ",
-                thread_is_last ? "\\-" : "|-",
+                thread_is_last ? "L-" : "|-",
                 (unsigned)t->tid,
-                _tcb_state_str(t->state));
+                _tcb_state_str(t->state),
+                t->dbg_in_syscall ? 'k':'u'
+            );
 
         tn = tn->next;
     }
@@ -956,6 +958,7 @@ void* sched_next_process_core(uint64_t saved_rsp) {
 extern void _ret_to_next_process(void* rsp);
 
 void yield_core(uintptr_t sp) {
+    current_thread->dbg_in_syscall = false;
     _ret_to_next_process(sched_next_process_core(sp));
 }
 

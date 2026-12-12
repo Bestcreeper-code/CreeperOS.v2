@@ -1,8 +1,9 @@
 .SUFFIXES:
 QEMUFLAGS := -m 2G -enable-kvm
 override IMAGE_NAME := CreeperOS
+SYSROOT_PATH := sysroot
 INITRD_PATH := _initrd
-
+INITRD_TMP := _initrd_build
 
 EXTRA_QEMU_DEPS :=
 
@@ -176,8 +177,16 @@ $(IMAGE_NAME).iso: limine-binary/limine kernel initrd.tar
 	./limine-binary/limine bios-install $(IMAGE_NAME).iso
 	rm -rf iso_root/*
 
-initrd.tar: $(INITRD_PATH)
-	tar -cf initrd.tar -C $(INITRD_PATH) .
+.PHONY: FORCE
+FORCE:
+
+initrd.tar: $(INITRD_PATH) FORCE
+	rm -rf $(INITRD_TMP)
+	mkdir -p $(INITRD_TMP)
+	rsync -a --exclude='/usr/lib' --exclude='/usr/include' $(SYSROOT_PATH)/ $(INITRD_TMP)/
+	cp -a $(INITRD_PATH)/. $(INITRD_TMP)/
+	tar -cf initrd.tar -C $(INITRD_TMP) .
+	rm -rf $(INITRD_TMP)
 
 $(AHCI_DISK1):
 	fallocate -l 1G $(AHCI_DISK1)

@@ -19,6 +19,10 @@
 #define SYS_MPROTECT 10
 #define SYS_MUNMAP 11
 #define SYS_BRK 12
+#define SYS_RT_SIGACTION 13
+
+#define SYS_RT_SIGRETURN 15
+#define SYS_IOCTL 16
 
 #define SYS_ACCESS 21
 
@@ -37,6 +41,9 @@
 
 #define SYS_UNAME 63
 
+
+#define SYS_FCNTL 72
+
 #define SYS_GETCWD 79
 #define SYS_CHDIR 80
 
@@ -47,13 +54,16 @@
 #define SYS_UNLINK 87
 
 #define SYS_GETUID 102
-
 #define SYS_GETGID 104
 #define SYS_SETUID 105
 #define SYS_SETGID 106
-
+#define SYS_GETEUID 107
+#define SYS_GETEGID 108
+#define SYS_SETPGID 109
+#define SYS_GETPPID 110
 #define SYS_GETGROUPS 115
 #define SYS_SETGROUPS 116
+#define SYS_GETPGID 121
 
 #define SYS_ARCH_PRCTL 158
 
