@@ -252,8 +252,10 @@ int ps2_kbd_init() {
     outb(0x64, 0xAE);
     outb(0x60, 0xF4);
 
-    while (!(inb(0x64) & 0x01));
+    // IRQ1 may consume the ACK before we poll it; cap the wait.
+    for (size_t i = 0; i < 100000 && !(inb(0x64) & 0x01); i++);
     uint8_t ack = inb(0x60);
+    (void)ack;
 
     struct input_device* kbd_dev = register_input_device(
         "PS/2 Keyboard",

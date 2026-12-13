@@ -115,7 +115,7 @@ const char* _tcb_state_str(uint16_t state) {
 static void _log_process_tree_recursive(pcb_t* p, const char* prefix, bool is_last) {
     Sys_log("%s%s%s (pid=%u)\n",
             prefix,
-            is_last ? "\\-" : "|-",
+            is_last ? "L_" : "|_",
             p->name ? p->name : "(null)",
             (unsigned)p->pid);
 
@@ -127,7 +127,7 @@ static void _log_process_tree_recursive(pcb_t* p, const char* prefix, bool is_la
         Sys_log("%s%s  %s tid=%u [%s] [%c]\n",
                 prefix,
                 is_last ? "   " : "|  ",
-                thread_is_last ? "L-" : "|-",
+                thread_is_last ? "L_" : "|_",
                 (unsigned)t->tid,
                 _tcb_state_str(t->state),
                 t->dbg_in_syscall ? 'k':'u'
@@ -143,7 +143,6 @@ static void _log_process_tree_recursive(pcb_t* p, const char* prefix, bool is_la
 
         _log_process_tree_recursive(
             child,
-            // Keep the indentation aligned with the process tree
             ({
                 static char child_prefix[256];
                 size_t len = strlen(prefix);
@@ -280,6 +279,7 @@ int scheduler_init() {
 
     kernel_proc->pid  = 0;
     kernel_proc->name = strdup("Kernel");
+    kernel_proc->mm   = kernel_mm;
     kernel_proc->uid  = 0;
     kernel_proc->gid  = 0;
     kernel_proc->threads.first = NULL;
