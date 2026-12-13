@@ -33,6 +33,11 @@ SECTIONS
 
     .rodata : {
         *(.rodata .rodata.*)
+
+        __start_vfs_kernel_nodes = .;
+        KEEP(*(vfs_kernel_nodes))
+        KEEP(*(vfs_kernel_nodes.*))
+        __stop_vfs_kernel_nodes = .;
     } :rodata
 
     .note.gnu.build-id : {

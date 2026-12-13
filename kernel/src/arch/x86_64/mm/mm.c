@@ -3,13 +3,16 @@
 #include "debug/panic.h"
 #include "asm/asm.h"
 #include "defines/container_of.h"
+#include "defines/err_codes.h"
 #include "memory/freelist.h"
+#include "memory/mm.h"
 #include "memory/pmm.h"
 #include "mm/mm_arch.h"
 #include "printf/printf.h"
 #include "requests.h"
 #include "arch/locks.h"
 #include "scheduler/scheduler.h"
+#include "memops.h"
 
 #include <stdint.h>
 #include <stddef.h>
@@ -316,7 +319,7 @@ uintptr_t vmm_virt_to_phys(uintptr_t vaddr)
 {
     unsigned long irq_flags = vmm_lock_acquire();
 
-    uintptr_t cr3 = cr3_get();
+    uintptr_t cr3 = pagedir_ptr_get();
     uint64_t* pml4 = (uint64_t*)(cr3 + hhdm_offset);
 
     uint64_t pml4_e = pml4[PML4_INDEX(vaddr)];
@@ -421,7 +424,7 @@ uintptr_t page_dir_virt_to_phys(uint64_t* pml4, uintptr_t vaddr)
 }
 
 static uint64_t* get_current_pml4() {
-    uintptr_t cr3 = cr3_get();
+    uintptr_t cr3 = pagedir_ptr_get();
     return (uint64_t* )(cr3 + hhdm_offset);
 }
 
@@ -700,7 +703,7 @@ static void vmm_free_user_tables(uint64_t* table, int level) {
 
 void vmm_pagetable_free_owned(physptr_t pml4_phys) {
     if (!pml4_phys || pml4_phys == kernel_pagedir_phys) return;
-    if (cr3_get() == pml4_phys) {
+    if (pagedir_ptr_get() == pml4_phys) {
         Sys_Error("free_owned: pml4 %p is current cr3\n", (void*)pml4_phys);
         return;
     }
@@ -710,4 +713,163 @@ void vmm_pagetable_free_owned(physptr_t pml4_phys) {
     vmm_lock_release(irq_flags);
 
     pmm_free(pml4_phys);
+}
+
+static inline uint64_t* arch_pml4_virt(physptr_t pml4_phys)
+{
+    return (uint64_t*)PHYS_2_HHDM(pml4_phys);
+}
+
+static uint64_t arch_prot_to_pte(uint32_t prot, uint32_t vm_flags)
+{
+    uint64_t pte_flags = PTE_PRESENT;
+
+    if ((vm_flags & VM_USER) && prot != MM_PROT_NONE)
+        pte_flags |= PTE_USER;
+    if (prot & MM_PROT_WRITE)
+        pte_flags |= PTE_WRITABLE;
+    if (!(prot & MM_PROT_EXEC))
+        pte_flags |= PTE_NX;
+    if (vm_flags & VM_OWNED)
+        pte_flags |= PTE_LOCAL_OWNED;
+
+    return pte_flags;
+}
+
+static uint64_t* arch_pte_get(physptr_t pml4_phys, uintptr_t va)
+{
+    if (!pml4_phys)
+        return NULL;
+
+    uint64_t* pml4 = arch_pml4_virt(pml4_phys);
+    uint64_t entry = pml4[PML4_INDEX(va)];
+    if (!(entry & PTE_PRESENT))
+        return NULL;
+
+    uint64_t* pdpt = arch_pml4_virt(entry & PTE_ADDR_MASK);
+    entry = pdpt[PDPT_INDEX(va)];
+    if (!(entry & PTE_PRESENT) || (entry & PTE_HUGE))
+        return NULL;
+
+    uint64_t* pd = arch_pml4_virt(entry & PTE_ADDR_MASK);
+    entry = pd[PD_INDEX(va)];
+    if (!(entry & PTE_PRESENT) || (entry & PTE_HUGE))
+        return NULL;
+
+    uint64_t* pt = arch_pml4_virt(entry & PTE_ADDR_MASK);
+    return &pt[PT_INDEX(va)];
+}
+
+physptr_t arch_pml4_create()
+{
+    physptr_t pml4_phys = pmm_alloc_pages_zeroed(1);
+    if (!pml4_phys)
+        return 0;
+
+    uint64_t* pml4 = arch_pml4_virt(pml4_phys);
+    uint64_t* kernel_pml4 = arch_pml4_virt(kernel_pagedir_phys);
+
+    // kernel half is shared, not copied
+    for (size_t i = 256; i < PT_ENTRIES; i++)
+        pml4[i] = kernel_pml4[i];
+
+    return pml4_phys;
+}
+
+physptr_t arch_pml4_kernel()
+{
+    return kernel_pagedir_phys;
+}
+
+void arch_pml4_free(physptr_t pml4_phys)
+{
+    if (!pml4_phys)
+        return;
+
+    vmm_pagetable_free_owned(pml4_phys);
+}
+
+bool arch_pml4_is_current(physptr_t pml4_phys)
+{
+    return pagedir_ptr_get() == pml4_phys;
+}
+
+int arch_map_pages(physptr_t pml4_phys, uintptr_t va, physptr_t pa,
+                   size_t pages, uint32_t prot, uint32_t vm_flags)
+{
+    if (!pml4_phys || !pages)
+        return -E_INVAL;
+    if ((va & (PAGE_SIZE_4K - 1)) || (pa & (PAGE_SIZE_4K - 1)))
+        return -E_INVAL;
+
+    map_4k_pages(arch_pml4_virt(pml4_phys), va, pa, pages,
+                 arch_prot_to_pte(prot, vm_flags));
+    return 0;
+}
+
+void arch_unmap_pages(physptr_t pml4_phys, uintptr_t va, size_t pages)
+{
+    if (!pml4_phys || !pages)
+        return;
+    if (va & (PAGE_SIZE_4K - 1))
+        return;
+
+    unmap_4k_pages(arch_pml4_virt(pml4_phys), va, pages);
+}
+
+void arch_protect_pages(physptr_t pml4_phys, uintptr_t va, size_t pages,
+                        uint32_t prot, uint32_t vm_flags)
+{
+    uint64_t new_flags = arch_prot_to_pte(prot, vm_flags);
+    uint64_t mask = PTE_USER | PTE_WRITABLE | PTE_NX;
+
+    for (size_t page = 0; page < pages; page++) {
+        uintptr_t page_va = va + page * PAGE_SIZE_4K;
+        uint64_t* pte = arch_pte_get(pml4_phys, page_va);
+        if (!pte || !(*pte & PTE_PRESENT))
+            continue;
+
+        *pte = (*pte & ~mask) | (new_flags & mask);
+        invlpg(page_va);
+    }
+}
+
+physptr_t arch_virt_to_phys(physptr_t pml4_phys, uintptr_t va)
+{
+    uint64_t* pte = arch_pte_get(pml4_phys, va);
+    if (!pte || !(*pte & PTE_PRESENT))
+        return 0;
+
+    return (*pte & PTE_ADDR_MASK) | (va & (PAGE_SIZE_4K - 1));
+}
+
+void arch_copy_pages(physptr_t dst, physptr_t src, size_t pages)
+{
+    memcpy(PHYS_2_HHDM(dst), PHYS_2_HHDM(src), pages * PAGE_SIZE_4K);
+}
+
+void arch_kmap_pages(uintptr_t va, physptr_t pa, size_t pages)
+{
+    if (!pages || (va & (PAGE_SIZE_4K - 1)) || (pa & (PAGE_SIZE_4K - 1)))
+        return;
+
+    map_4k_pages(arch_pml4_virt(arch_pml4_kernel()), va, pa, pages,
+                 PTE_PRESENT | PTE_WRITABLE | PTE_NX);
+}
+
+void arch_kunmap_pages(uintptr_t va, size_t pages)
+{
+    if (!pages || (va & (PAGE_SIZE_4K - 1)))
+        return;
+
+    unmap_4k_pages(arch_pml4_virt(arch_pml4_kernel()), va, pages);
+}
+
+void arch_map_mmio_pages(uintptr_t va, physptr_t pa, size_t pages)
+{
+    if (!pages || (va & (PAGE_SIZE_4K - 1)) || (pa & (PAGE_SIZE_4K - 1)))
+        return;
+
+    map_4k_pages(arch_pml4_virt(arch_pml4_kernel()), va, pa, pages,
+                 MMIO_FLAGS);
 }

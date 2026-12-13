@@ -11,10 +11,10 @@
 #include "drivers/pit/pit.h"
 #include "memops.h"
 #include "memory/memory.h"
+#include "memory/mm.h"
 #include "memory/pmm.h"
 
 #include "scheduler.h"
-#include "mm/mm_arch.h"
 #include "printf/printf.h"
 #include "string/string.h"
 #include "vfs/vfs.h"
@@ -24,7 +24,7 @@
 #include <stdint.h>
 
 
-
+struct mm* mm;
 
 HLIST_HEAD(_scheduler_processes_list_head);
 
@@ -192,14 +192,18 @@ static void _unlink_thread(tcb_t* t) {
     hlist_del(&t->proc_list_node);
 }
 
-static void _teardown_process(pcb_t* proc) {
+static void _teardown_process(pcb_t* proc)
+{
     hlist_del(&proc->proclist_node);
     process_list_depth--;
-    vmm_pagetable_free_owned(proc->cr3);
+
+    if (proc->mm) mm_put(proc->mm);
+
     id_table_clear(proc->pid);
     kfree(proc->name);
     aligned_free(proc);
 }
+
 
 
 int kill_ktask(tcb_t* t) {
@@ -264,6 +268,8 @@ int scheduler_init() {
     pit_init();
     Sys_Info("Initing Scheduler\n");
 
+    mm_init();
+
     // handmade kernel pcb
     kernel_proc = (pcb_t*)struct_kmalloc_align(pcb_t);
     if (!kernel_proc) {
@@ -274,7 +280,6 @@ int scheduler_init() {
 
     kernel_proc->pid  = 0;
     kernel_proc->name = strdup("Kernel");
-    kernel_proc->cr3  = kernel_pagedir_phys;
     kernel_proc->uid  = 0;
     kernel_proc->gid  = 0;
     kernel_proc->threads.first = NULL;
@@ -436,6 +441,51 @@ static bool _setup_user_stack_args(void* k_stack_top, uint64_t u_stack_top,
     return true;
 }
 
+int scheduler_setup_user_stack(
+    struct mm* mm, char** argv, char** envp,
+    uintptr_t* out_user_rsp, stack_t* out_stack
+) {
+    if (!mm || !out_user_rsp)
+        return -E_INVAL;
+
+    uintptr_t stack_va = STACK_UPPER_USPACE_ADDR - DEFAULT_STACK_PAGE_BYTES;
+    physptr_t phys = pmm_alloc_pages_zeroed(DEFAULT_STACK_PAGE_AMOUNT);
+    if (!phys)
+        return -E_NOMEM;
+
+    if (mm_map_phys(mm, stack_va, phys, DEFAULT_STACK_PAGE_AMOUNT,
+                    MM_PROT_READ | MM_PROT_WRITE,
+                    VM_OWNED | VM_USER) < 0) {
+        pmm_free_pages(phys, DEFAULT_STACK_PAGE_AMOUNT);
+        return -E_INVAL;
+    }
+
+    struct vma* vma = mm_vma_add(mm, stack_va,
+        stack_va + DEFAULT_STACK_PAGE_BYTES,
+        MM_PROT_READ | MM_PROT_WRITE,
+        VM_OWNED | VM_USER | VM_STACK | VM_GROWSDOWN);
+    if (!vma) {
+        mm_unmap(mm, stack_va, DEFAULT_STACK_PAGE_AMOUNT);
+        return -E_NOMEM;
+    }
+
+    void* host_top = (uint8_t*)PHYS_2_HHDM(phys) + DEFAULT_STACK_PAGE_BYTES;
+
+    if (!_setup_user_stack_args(host_top, STACK_UPPER_USPACE_ADDR,
+                                argv, envp, out_user_rsp)) {
+        mm_unmap(mm, stack_va, DEFAULT_STACK_PAGE_AMOUNT);
+        return -E_NOMEM;
+    }
+
+    if (out_stack) {
+        out_stack->top = stack_va;
+        out_stack->bottom = stack_va + DEFAULT_STACK_PAGE_BYTES;
+        out_stack->size = DEFAULT_STACK_PAGE_BYTES;
+    }
+
+    return 0;
+}
+
 void _build_user_stack_frame(uint64_t** stack_top, uint64_t entry,
                         uint64_t user_rsp, uint16_t cs, uint16_t ss) {
     uint64_t base = (uint64_t)*stack_top;
@@ -453,25 +503,21 @@ void _build_user_stack_frame(uint64_t** stack_top, uint64_t entry,
     *stack_top = (uint64_t*)frame;
 }
 
-pcb_t* new_usproc(pcb_t* parent, void* entry, char* name, physptr_t page_dir,
-                   char** argv, char** envp) {
-    Sys_Debug("Starting user task '%s'(cr3: %p)\n", name, (void*)page_dir);
-    if (!page_dir) {
-        Sys_Error("task '%s': no page directory provided\n", name);
+pcb_t* new_usproc(
+    pcb_t* parent, void* entry, char* name,
+    struct mm* mm, char** argv, char** envp
+) {
+    Sys_Debug("Starting user task '%s'(page_dir: %p)\n", name,
+              mm ? (void*)mm->page_dir : NULL);
+
+    if (!mm) {
+        Sys_Error("task '%s': no address space provided\n", name);
         return NULL;
     }
 
-    uint64_t* p_dir = PHYS_2_HHDM(page_dir);
-
-    // map kernel space
-    for (int i = 256; i < 512; i++)
-        p_dir[i] = ((uint64_t*)PHYS_2_HHDM(kernel_pagedir_phys))[i];
-
-    //pcb init
-
     pcb_t* proc = (pcb_t*)struct_kmalloc_align(pcb_t);
     if (!proc) {
-        Sys_Error("task '%s': unable to allocate pcb\n", name);
+        mm_put(mm);
         return NULL;
     }
     memset(proc, 0, sizeof(pcb_t));
@@ -479,154 +525,100 @@ pcb_t* new_usproc(pcb_t* parent, void* entry, char* name, physptr_t page_dir,
     tid_t pid = _get_unused_tid();
     if (pid < 0) {
         Sys_Error("task '%s': no free pid available\n", name);
-        kfree(proc);
+        aligned_free(proc);
+        mm_put(mm);
         return NULL;
     }
 
-    proc->pid  = pid;
+    proc->pid = pid;
     proc->name = strdup(name);
-    proc->cr3  = page_dir;
-    proc->uid  = 0;
-    proc->gid  = 0;
+    if (!proc->name) {
+        _free_tid(pid);
+        aligned_free(proc);
+        mm_put(mm);
+        return NULL;
+    }
+
+    proc->uid = 0;
+    proc->gid = 0;
     proc->threads.first = NULL;
-    proc->parent = parent;          // NULL is valid: init/root has no parent
+    proc->parent = parent;
     proc->childs.first = NULL;
-    
+    proc->mm = mm;
 
-    physptr_t heap_pages = pmm_alloc_pages_zeroed(DEFAULT_USER_HEAP_PAGES);
-    if (!heap_pages) {
-        Sys_Error("task '%s': unable to allocate user heap pages\n", name);
-        _free_tid(proc->pid);
-        kfree(proc->name);
-        kfree(proc);
-        return NULL;
+    if (scheduler_setup_user_heap(mm) < 0) {
+        Sys_Error("task '%s': unable to allocate user heap\n", name);
+        goto fail_proc;
     }
 
-    map_4k_pages(
-        p_dir,
-        DEFAULT_USER_HEAP_START, heap_pages,
-        DEFAULT_USER_HEAP_PAGES, PTE_USER | PTE_WRITABLE | PTE_LOCAL_OWNED
-    );
-
-    proc->heap.lower  = DEFAULT_USER_HEAP_START;
-    proc->heap.higher = DEFAULT_USER_HEAP_END;
-    proc->heap.size   = DEFAULT_USER_HEAP_PAGES * PAGE_SIZE_4K;
-
-    physptr_t ft_pages = pmm_alloc_pages_zeroed(256 / (PAGE_SIZE_4K / sizeof(file)));
-    if (!ft_pages) {
-        Sys_Error("task '%s': unable to allocate user file table pages\n", name);
-        pmm_free_pages(heap_pages, DEFAULT_USER_HEAP_PAGES);
-        _free_tid(proc->pid);
-        kfree(proc->name);
-        kfree(proc);
-        return NULL;
+    physptr_t ft_phys = pmm_alloc_pages_zeroed(DEFAULT_FILE_TABLE_PAGES);
+    if (!ft_phys) {
+        Sys_Error("task '%s': unable to allocate user file table\n", name);
+        goto fail_proc;
     }
 
-    map_4k_pages(
-        p_dir,
-        DEFAULT_FILE_TABLE_START, ft_pages,
-        DEFAULT_FILE_TABLE_PAGES, PTE_WRITABLE | PTE_LOCAL_OWNED 
-    );
+    if (mm_map_phys(mm, DEFAULT_FILE_TABLE_START, ft_phys,
+                    DEFAULT_FILE_TABLE_PAGES,
+                    MM_PROT_READ | MM_PROT_WRITE, VM_OWNED) < 0) {
+        pmm_free_pages(ft_phys, DEFAULT_FILE_TABLE_PAGES);
+        goto fail_proc;
+    }
 
-    proc->opened_file_table_phys = ft_pages;
+    struct vma* ft_vma = mm_vma_add(
+        mm, DEFAULT_FILE_TABLE_START,
+        DEFAULT_FILE_TABLE_START + DEFAULT_FILE_TABLE_PAGES * MM_PAGE_SIZE,
+        MM_PROT_READ | MM_PROT_WRITE, VM_OWNED);
+    if (!ft_vma) {
+        Sys_Error("task '%s': unable to record user file table\n", name);
+        goto fail_proc;  // mm_put() frees ft_phys through the arch
+    }
+
     proc->opened_file_table = DEFAULT_FILE_TABLE_START;
+    proc->opened_file_table_phys = ft_phys;
     proc->cwd_i = NULL;
-
-    //main/initial thread 
 
     tcb_t* main_thread = (tcb_t*)struct_kmalloc_align(tcb_t);
     if (!main_thread) {
         Sys_Error("task '%s': unable to allocate main thread\n", name);
-        pmm_free_pages(ft_pages, DEFAULT_FILE_TABLE_PAGES);
-        pmm_free_pages(heap_pages, DEFAULT_USER_HEAP_PAGES);
-        _free_tid(proc->pid);
-        kfree(proc->name);
-        kfree(proc);
-        return NULL;
+        goto fail_proc;
     }
     memset(main_thread, 0, sizeof(tcb_t));
-    *(uint32_t*)(main_thread->fp_state + 24) = 0x1F80; // MXCSR def
+    *(uint32_t*)(main_thread->fp_state + 24) = 0x1F80;
     main_thread->process = proc;
 
-    void* k_stack = (void*)page_kalloc(DEFAULT_STACK_PAGE_AMOUNT + 1, PTE_WRITABLE);
+    void* k_stack = (void*)page_kalloc(DEFAULT_STACK_PAGE_AMOUNT + 1);
     if (!k_stack) {
         Sys_Error("task '%s': unable to allocate kernel stack\n", name);
-        kfree(main_thread);
-        pmm_free_pages(ft_pages, DEFAULT_FILE_TABLE_PAGES);
-        pmm_free_pages(heap_pages, DEFAULT_USER_HEAP_PAGES);
-        _free_tid(proc->pid);
-        kfree(proc->name);
-        kfree(proc);
-        return NULL;
+        aligned_free(main_thread);
+        goto fail_proc;
     }
 
-    main_thread->kernel_stack.top    = (uintptr_t)k_stack;
+    main_thread->kernel_stack.top = (uintptr_t)k_stack;
     main_thread->kernel_stack.bottom = (uintptr_t)k_stack + DEFAULT_STACK_PAGE_BYTES;
-    main_thread->kernel_stack.size   = DEFAULT_STACK_PAGE_BYTES;
+    main_thread->kernel_stack.size = DEFAULT_STACK_PAGE_BYTES;
 
-    page_index us_stack_pages = pmm_alloc_pages(DEFAULT_STACK_PAGE_AMOUNT);
-    if (!us_stack_pages) {
-        Sys_Error("task '%s': unable to allocate user stack pages\n", name);
+    uintptr_t user_rsp;
+    if (scheduler_setup_user_stack(mm, argv, envp, &user_rsp,
+                                   &main_thread->user_stack) < 0) {
+        Sys_Error("task '%s': unable to set up user stack\n", name);
         page_kfree((uintptr_t)k_stack, DEFAULT_STACK_PAGE_AMOUNT + 1);
-        kfree(main_thread);
-        pmm_free_pages(ft_pages, DEFAULT_FILE_TABLE_PAGES);
-        pmm_free_pages(heap_pages, DEFAULT_USER_HEAP_PAGES);
-        _free_tid(proc->pid);
-        kfree(proc->name);
-        kfree(proc);
-        return NULL;
-    }
-
-    uintptr_t us_stack_bott = us_stack_pages;
-
-    for (int i = 0; i < DEFAULT_STACK_PAGE_AMOUNT; i++) {
-        uintptr_t page_addr = us_stack_bott + i * PAGE_SIZE_4K;
-        map_4k(p_dir, STACK_UPPER_USPACE_ADDR - (DEFAULT_STACK_PAGE_BYTES - i * PAGE_SIZE_4K),
-            page_addr, PTE_WRITABLE | PTE_NX | PTE_USER | PTE_LOCAL_OWNED);
-    }
-
-    main_thread->user_stack.top    = us_stack_bott;
-    main_thread->user_stack.bottom = us_stack_bott + DEFAULT_STACK_PAGE_BYTES;
-    main_thread->user_stack.size   = DEFAULT_STACK_PAGE_BYTES;
-
-    void* us_stack_khost_top = (uint8_t*)PHYS_2_HHDM(us_stack_bott) + DEFAULT_STACK_PAGE_BYTES;
-
-    uint64_t user_rsp;
-    if (!_setup_user_stack_args(us_stack_khost_top, STACK_UPPER_USPACE_ADDR,
-                                 argv, envp, &user_rsp)) {
-        Sys_Error("task '%s': unable to set up argv/envp on user stack\n", name);
-        pmm_free_pages(us_stack_bott, DEFAULT_STACK_PAGE_AMOUNT);
-        page_kfree((uintptr_t)k_stack, DEFAULT_STACK_PAGE_AMOUNT + 1);
-        kfree(main_thread);
-        pmm_free_pages(ft_pages, DEFAULT_FILE_TABLE_PAGES);
-        pmm_free_pages(heap_pages, DEFAULT_USER_HEAP_PAGES);
-        _free_tid(proc->pid);
-        kfree(proc->name);
-        kfree(proc);
-        return NULL;
+        aligned_free(main_thread);
+        goto fail_proc;
     }
 
     main_thread->tid = _get_unused_tid();
     if (main_thread->tid < 0) {
-        Sys_Error("task '%s': no free tid available for main thread\n", name);
-        pmm_free_pages(us_stack_bott, DEFAULT_STACK_PAGE_AMOUNT);
+        Sys_Error("task '%s': no free tid available\n", name);
         page_kfree((uintptr_t)k_stack, DEFAULT_STACK_PAGE_AMOUNT + 1);
-        kfree(main_thread);
-        pmm_free_pages(ft_pages, DEFAULT_FILE_TABLE_PAGES);
-        pmm_free_pages(heap_pages, DEFAULT_USER_HEAP_PAGES);
-        _free_tid(proc->pid);
-        kfree(proc->name);
-        kfree(proc);
-        return NULL;
+        aligned_free(main_thread);
+        goto fail_proc;
     }
 
     main_thread->state = TCB_STATE_STARTING_UP;
     main_thread->k_rsp = main_thread->kernel_stack.bottom;
 
     _build_user_stack_frame(
-        (uint64_t**)&main_thread->k_rsp,
-        (uint64_t)entry,
-        user_rsp,
+        (uint64_t**)&main_thread->k_rsp, (uint64_t)entry, user_rsp,
         USER_CODE_SEGMENT, USER_DATA_SEGMENT
     );
 
@@ -640,16 +632,24 @@ pcb_t* new_usproc(pcb_t* parent, void* entry, char* name, physptr_t page_dir,
     hlist_add_head(&proc->proclist_node, &_scheduler_processes_list_head);
     if (parent)
         hlist_add_head(&proc->siblings_list_node, &parent->childs);
-    
+
     id_table_set_proc(proc->pid, proc);
     id_table_set_thread(main_thread->tid, main_thread);
 
     process_list_depth++;
     spin_unlock(&scheduler_lock);
 
-    Sys_Success("task '%s': created sucesssfully\n", name);
+    Sys_Success("task '%s': created successfully\n", name);
     return proc;
+
+fail_proc:
+    mm_put(mm);
+    _free_tid(proc->pid);
+    kfree(proc->name);
+    aligned_free(proc);
+    return NULL;
 }
+
 
 
 //exits
@@ -659,20 +659,26 @@ static void _usthread_exit_locked(tcb_t* t, int exit_code) {
     t->state = TCB_STATE_ZOMBIE;
 }
 
-void usthread_exit(tcb_t* t, int exit_code) {
-    if (!t || t->process == kernel_proc) return;
+void usthread_exit(tcb_t* t, int exit_code)
+{
+    if (!t || t->process == kernel_proc)
+        return;
 
     spin_lock(&scheduler_lock);
-    if (t->state & TCB_STATE_ZOMBIE) { spin_unlock(&scheduler_lock); return; }
+    if (t->state & TCB_STATE_ZOMBIE) {
+        spin_unlock(&scheduler_lock);
+        return;
+    }
     _usthread_exit_locked(t, exit_code);
     spin_unlock(&scheduler_lock);
 
-    if (t->user_stack.top) {
-        pmm_free_pages(ADDR_TO_PAGE(t->user_stack.top), ADDR_TO_PAGE(t->user_stack.size));
+    if (t->user_stack.top && t->process && t->process->mm) {
+        mm_unmap(t->process->mm, t->user_stack.top,
+                 t->user_stack.size / MM_PAGE_SIZE);
         t->user_stack = (stack_t){0};
     }
-    
 }
+
 
 void usproc_exit(pcb_t* proc, int exit_code) {
     if (!proc || proc == kernel_proc) return;
@@ -696,10 +702,6 @@ void usproc_exit(pcb_t* proc, int exit_code) {
 
     for (tn = proc->threads.first; tn; tn = tn->next)
         container_of(tn, tcb_t, proc_list_node)->user_stack = (stack_t){0};
-
-    proc->heap.lower = 0;
-    proc->opened_file_table = 0;
-    proc->opened_file_table_phys = 0;
 }
 
 //reapers
@@ -751,12 +753,13 @@ int reap_us_proc(pcb_t* proc) {
     id_table_clear(proc->pid);
     spin_unlock(&scheduler_lock);
 
-    vmm_pagetable_free_owned(proc->cr3);
-    
+    if (proc->mm) mm_put(proc->mm);
+
     _free_tid(proc->pid);
     kfree(proc->name);
-    aligned_free(proc);// TOFIX
+    aligned_free(proc);
     return 0;
+
 }
 
 void reap_us_proc_threads(pcb_t* proc) {
@@ -798,7 +801,7 @@ tcb_t* new_thread(pcb_t* proc, void* entry, uint16_t starting_state) {
     new_thread->process = proc;
 
     size_t kstack_amount = DEFAULT_STACK_PAGE_AMOUNT;
-    physptr_t kstack_pages = page_kalloc(kstack_amount, PTE_WRITABLE);
+    physptr_t kstack_pages = page_kalloc(kstack_amount);
     if (!kstack_pages) {
         kfree(new_thread);
         return NULL;
@@ -823,41 +826,67 @@ tcb_t* new_thread(pcb_t* proc, void* entry, uint16_t starting_state) {
         _build_kernel_stack_frame(&new_thread->k_rsp, (uint64_t)entry);
         new_thread->user_stack = (stack_t){0};
     } else {
-        physptr_t ustack_pages = pmm_alloc_pages(DEFAULT_STACK_PAGE_AMOUNT);
-        if (!ustack_pages) {
+        physptr_t user_stack_phys = pmm_alloc_pages_zeroed(DEFAULT_STACK_PAGE_AMOUNT);
+        if (!user_stack_phys) {
             _free_tid(new_thread->tid);
             page_kfree(kstack_pages, kstack_amount);
-            kfree(new_thread);
+            aligned_free(new_thread);
             return NULL;
         }
 
-        uintptr_t ustack_vbase = uvma_map_pages(
-            (uint64_t*)PHYS_2_HHDM(proc->cr3),
-            ustack_pages,
-            DEFAULT_STACK_PAGE_AMOUNT,
-            PTE_USER | PTE_WRITABLE | PTE_NX | PTE_LOCAL_OWNED,
-            STACK_LOWER_USPACE_ADDR
-        );
-        if (!ustack_vbase) {
-            pmm_free_pages(ustack_pages, DEFAULT_STACK_PAGE_AMOUNT);
+        uintptr_t user_stack_va = mm_find_gap(proc->mm,
+            STACK_LOWER_USPACE_ADDR, STACK_UPPER_USPACE_ADDR,
+            DEFAULT_STACK_PAGE_AMOUNT);
+
+        if (!user_stack_va) {
+            pmm_free_pages(user_stack_phys, DEFAULT_STACK_PAGE_AMOUNT);
             _free_tid(new_thread->tid);
             page_kfree(kstack_pages, kstack_amount);
-            kfree(new_thread);
+            aligned_free(new_thread);
             return NULL;
         }
 
-        new_thread->user_stack.top    = ustack_pages;
-        new_thread->user_stack.bottom = ustack_pages + DEFAULT_STACK_PAGE_BYTES;
-        new_thread->user_stack.size   = DEFAULT_STACK_PAGE_BYTES;
+        if (mm_map_phys(
+                proc->mm, user_stack_va, user_stack_phys,
+                DEFAULT_STACK_PAGE_AMOUNT,
+                MM_PROT_READ | MM_PROT_WRITE,
+                VM_OWNED | VM_USER
+            ) < 0) {
+                pmm_free_pages(user_stack_phys, DEFAULT_STACK_PAGE_AMOUNT);
+                _free_tid(new_thread->tid);
+                page_kfree(kstack_pages, kstack_amount);
+                aligned_free(new_thread);
+                return NULL;
+        }
 
+        struct vma* vma = mm_vma_add(proc->mm, user_stack_va,
+            user_stack_va + DEFAULT_STACK_PAGE_BYTES,
+            MM_PROT_READ | MM_PROT_WRITE,
+            VM_OWNED | VM_USER | VM_STACK | VM_GROWSDOWN);
+
+        if (!vma) {
+            mm_unmap(proc->mm, user_stack_va, DEFAULT_STACK_PAGE_AMOUNT);
+            _free_tid(new_thread->tid);
+            page_kfree(kstack_pages, kstack_amount);
+            aligned_free(new_thread);
+            return NULL;
+        }
+
+        new_thread->user_stack.top = user_stack_va;
+        new_thread->user_stack.bottom =
+            user_stack_va + DEFAULT_STACK_PAGE_BYTES;
+        new_thread->user_stack.size = DEFAULT_STACK_PAGE_BYTES;
+
+        // the stack grows down from the high end
         _build_user_stack_frame(
             (uint64_t**)&new_thread->k_rsp,
             (uint64_t)entry,
-            ustack_vbase,
+            user_stack_va + DEFAULT_STACK_PAGE_BYTES,
             USER_CODE_SEGMENT,
             USER_DATA_SEGMENT
         );
     }
+
 
     spin_lock(&scheduler_lock);
     hlist_add_head(&new_thread->proc_list_node, &proc->threads);
@@ -935,12 +964,12 @@ void* sched_next_process_core(uint64_t saved_rsp) {
         next_node = next_node->next;
     }
 
-    current_thread  = next;
+    current_thread = next;
     current_process = next->process;
 
-    
+    cr3_set(next->process->mm->page_dir);
 
-    __asm__ volatile ("mov %0, %%cr3" :: "r"(next->process->cr3) : "memory");
+    
 
     wrmsr(MSR_FS_BASE, next->fs_base);
     wrmsr(MSR_GS_BASE, next->gs_base);
@@ -1048,8 +1077,8 @@ void log_process_full(pcb_t* proc) {
         "=================================================================================================\n"
         "PROCESS DUMP: pid=%u name=%s state=0x%04x exit_code=%d uid=%u gid=%u\n"
         "  parent=%p (pid=%d)\n"
-        "  cr3=0x%016llx\n"
-        "  heap:   lower=0x%016llx higher=0x%016llx size=0x%016llx\n"
+        "  page_dir=0x%016llx\n"
+        "  brk:    start=0x%016llx current=0x%016llx mmap_base=0x%016llx\n"
         "  files:  opened_file_table=0x%016llx cwd_i=%p\n"
         "  threads_head=%p  children_head=%p\n",
         (unsigned)proc->pid,
@@ -1060,14 +1089,15 @@ void log_process_full(pcb_t* proc) {
         (unsigned)proc->gid,
         (void*)proc->parent,
         proc->parent ? (int)proc->parent->pid : -1,
-        (unsigned long long)proc->cr3,
-        (unsigned long long)proc->heap.lower,
-        (unsigned long long)proc->heap.higher,
-        (unsigned long long)proc->heap.size,
+        (unsigned long long)proc->mm->page_dir,
+        (unsigned long long)proc->mm->brk_start,
+        (unsigned long long)proc->mm->brk,
+        (unsigned long long)proc->mm->mmap_base,
         (unsigned long long)proc->opened_file_table,
         (void*)proc->cwd_i,
         (void*)proc->threads.first,
-        (void*)proc->childs.first);
+        (void*)proc->childs.first
+    );
     if (n > 0) off += (size_t)n;
 
     int tcount = 0;
@@ -1111,15 +1141,20 @@ void log_process_full(pcb_t* proc) {
 
         if (off + 1024 >= PROC_LOG_BUF_SIZE) { serial_write_string(buf); off = 0; }
 
-        if (t->k_rsp)
-            _append_stack_hexdump(buf, &off, PROC_LOG_BUF_SIZE,
+        if (t->k_rsp) _append_stack_hexdump(buf, &off, PROC_LOG_BUF_SIZE,
                                    "kernel stack (from k_rsp)", t->k_rsp);
 
-        if (t->user_stack.top) {
-            uintptr_t user_stack_kva = (uintptr_t)PHYS_2_HHDM(t->user_stack.top);
-            _append_stack_hexdump(buf, &off, PROC_LOG_BUF_SIZE,
-                                   "user stack (phys, HHDM view)", user_stack_kva);
+        if (t->user_stack.top && proc->mm) {
+            physptr_t phys = mm_virt_to_phys(proc->mm, t->user_stack.top);
+            if (phys) {
+                _append_stack_hexdump(
+                    buf, &off, PROC_LOG_BUF_SIZE,
+                    "user stack (phys, HHDM view)",
+                    (uintptr_t)PHYS_2_HHDM(phys)
+                );
+            }
         }
+
 
         if (off + 1024 >= PROC_LOG_BUF_SIZE) { serial_write_string(buf); off = 0; }
 
@@ -1150,4 +1185,19 @@ void kill_current_process(cpu_registers_t* regs, int exit_code, const char* reas
 
     usproc_exit(current_process, exit_code);
     for (;;) yield_core(regs->rsp);
+}
+
+int scheduler_setup_user_heap(struct mm* mm)
+{
+    if (!mm)
+        return -E_INVAL;
+
+    mm->brk_start = DEFAULT_USER_HEAP_START;
+    mm->brk = DEFAULT_USER_HEAP_END;
+
+    return mm_alloc_anon(
+        mm, DEFAULT_USER_HEAP_START, DEFAULT_USER_HEAP_PAGES,
+        MM_PROT_READ | MM_PROT_WRITE,
+        VM_OWNED | VM_USER
+    );
 }

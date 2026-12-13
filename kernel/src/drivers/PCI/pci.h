@@ -87,6 +87,6 @@ bool pci_config_is_bar_64(uint8_t bus, uint8_t slot, uint8_t func, uint8_t index
 
 uintptr_t pci_map_bar(
     uint8_t bus, uint8_t device, uint8_t function,
-    uint8_t index, size_t pages, uint64_t pte_flags,
+    uint8_t index, size_t pages,
     uint64_t* raw_bar_out
 );

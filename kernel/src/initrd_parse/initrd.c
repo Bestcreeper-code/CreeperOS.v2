@@ -235,3 +235,5 @@ int initrd_init() {
 
     return 0;
 }
+
+REGISTER_DRIVER_PRE_FS(initrd, initrd_init);

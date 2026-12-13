@@ -66,7 +66,7 @@ void serial_write_string(const char* str) {
 }
 
 void log_queue_init() {
-    uintptr_t va = page_kalloc(LOG_RING_PAGES, PTE_PRESENT | PTE_WRITABLE);
+    uintptr_t va = page_kalloc(LOG_RING_PAGES);
     log_ring_queue = (log_slot_t *)va;
     memset(log_ring_queue, 0, LOG_RING_PAGES * PMM_PAGE_SIZE);
     atomic_store(&log_ring_queue_write_idx, 0);

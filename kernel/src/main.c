@@ -96,12 +96,14 @@ uint8_t test_image[] = {
 
 
 void kmain() {
-    cli();
+    sti();
     
     core_init();
     
+
     sysfs_init();
-    devfs_init();
+    
+    rootfs_init();
 
     
     //fs_init();
@@ -118,13 +120,13 @@ void kmain() {
     }
 #endif
         
-        
-        
-    initrd_init();
+         
     
+    
+
+
     dev_init();
     
-    sti();
     
     char* test_argv[] = {
         "/usr/bin/dash",

@@ -2,13 +2,13 @@
 
 #include "arch/locks.h"
 #include  "arch/mm.h"
+#include "arch/arch_mm.h"
 #include "asm/asm.h"
 #include "debug/Logger.h"
 #include "debug/panic.h"
 #include "drivers/drivers.h"
 #include "memory/pmm.h"
 #include "memops.h"
-#include "mm/mm_arch.h"
 #include "scheduler/scheduler.h"
 #include <stdbool.h>
 
@@ -182,8 +182,7 @@ int init_allocator() {
             return -1;
         }
 
-        uint64_t* pml4 = (uint64_t* )PHYS_2_HHDM(kernel_pagedir_phys);
-        map_4k(pml4, va, pa, PTE_PRESENT | PTE_WRITABLE);
+        arch_kmap_pages(va, pa, 1);
 
         if (k_mmap->free_region_count < MAX_FREE_REGIONS) {
             k_mmap->free_regions[k_mmap->free_region_count].base_addr = va;
@@ -313,12 +312,7 @@ void* kmalloc_impl(size_t size) {
             return result;
         }
 
-        uint64_t* pml4 = (uint64_t* )PHYS_2_HHDM(kernel_pagedir_phys);
-        for (size_t i = 0; i < pages_needed; i++)
-            map_4k(pml4,
-                   va + i * PMM_PAGE_SIZE,
-                   pa + i * PMM_PAGE_SIZE,
-                   PTE_PRESENT | PTE_WRITABLE);
+        arch_kmap_pages(va, pa, pages_needed);
 
         force_free_nolock(va, pages_needed * PMM_PAGE_SIZE);
         region = first_region_of_size_or_more(full_size);
@@ -495,25 +489,33 @@ void aligned_free(void* ptr) {
 
 
 
-uintptr_t page_kalloc(size_t count, uint64_t flags) {
-    uintptr_t pa  = pmm_alloc_pages_zeroed(count);
-    uintptr_t va  = kvma_alloc(count);
+uintptr_t page_kalloc(size_t count) {
+    if (!count)
+        return 0;
 
-    uint64_t*pml4 = (uint64_t*)PHYS_2_HHDM(kernel_pagedir_phys);
-    for (size_t i = 0; i < count; i++)
-        map_4k(pml4,
-               va + i * PMM_PAGE_SIZE,
-               pa + i * PMM_PAGE_SIZE,
-               flags);
+    uintptr_t pa = pmm_alloc_pages_zeroed(count);
+    if (!pa)
+        return 0;
+
+    uintptr_t va = kvma_alloc(count);
+    if (!va) {
+        pmm_free_pages(pa, count);
+        return 0;
+    }
+
+    arch_kmap_pages(va, pa, count);
     return va;
 }
 
 void page_kfree(uintptr_t va, size_t count) {
-    uintptr_t pa = vmm_virt_to_phys(va);
+    if (!va || !count)
+        return;
 
-    for (size_t i = 0; i < count; i++)
-        vmm_unmap_page(va + i * PMM_PAGE_SIZE);
+    // resolve first: the walk needs the mapping
+    uintptr_t pa = arch_virt_to_phys(arch_pml4_kernel(), va);
 
-    pmm_free_pages(pa, count);
+    arch_kunmap_pages(va, count);
+    if (pa)
+        pmm_free_pages(pa, count);
     kvma_free(va, count);
 }

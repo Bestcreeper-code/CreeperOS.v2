@@ -14,7 +14,6 @@
 #include "drivers/drivers.h"
 #include "limine.h"
 #include "memory/pmm.h"
-#include "mm/mm_arch.h"
 #include "memops.h"
 #include "requests.h"
 #include "timer/time.h"
@@ -357,12 +356,12 @@ static int start_gpu_flanterm() {
 int gen9_igpu_init(uint8_t bus, uint8_t device, uint8_t function) {
     gtt_mmio_addr_virt = (volatile uint32_t*)pci_map_bar(
         bus, device, function, IGD_BAR_GTTMMADR, GTTMMIO_PAGE_AMOUNT,
-        MMIO_FLAGS, &gtt_mmio_addr_phys
+        &gtt_mmio_addr_phys
     );
 
     gmadr_addr_virt = (volatile uint8_t*)pci_map_bar(
         bus, device, function, IGD_BAR_GMADR, GMADR_PAGE_AMOUNT,
-        MMIO_FLAGS, &gmadr_addr_phys
+        &gmadr_addr_phys
     );
 
     if (!gtt_mmio_addr_virt || !gmadr_addr_virt) {

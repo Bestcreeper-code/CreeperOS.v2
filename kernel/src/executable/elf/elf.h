@@ -153,4 +153,11 @@ typedef enum {
 
 
 int elf64_validate(elf64_ehdr* eh);
+
+int elf_load_into_mm(
+    struct mm* mm, const char* vfs_path,
+    uint64_t* entry_out
+);
+
 pid_t load_elf_from_vfs(const char* vfs_path, char** argv, char** envp);
+

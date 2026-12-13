@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include "defines/compiler_defs.h"
 #include "memory/pmm.h"
+#include "vfs/vfs.h"
 
 
 
@@ -39,14 +40,6 @@ typedef uintptr_t page_index;
 
 extern uintptr_t kernel_pagedir_phys;
 extern volatile uintptr_t hhdm_offset;
-
-
-typedef struct vma_region {
-    uintptr_t base;
-    size_t pages;
-    struct vma_region* next;
-} vma_region_t;
-
 
 
 void hhdm_init();

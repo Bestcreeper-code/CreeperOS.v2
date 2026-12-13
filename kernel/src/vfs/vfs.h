@@ -11,7 +11,7 @@
 #include "defines/compiler_defs.h"
 #include "defines/lists.h"
 #include "defines/types.h"
-#include "memory/vmm.h"
+#include "memory/mm.h"
 #include "scheduler/scheduler.h"
 
 
@@ -20,6 +20,39 @@
 
 #define ROOT_UID 0
 
+struct file_operations;
+struct inode;
+struct kstat;
+struct vma;
+
+
+struct vfs_kernel_node {
+    const char* path;
+    struct file_operations* fops;
+    umode_t mode;
+    umode_t _pad;
+} __attribute__((aligned(32)));
+
+#define VFS_KERNEL_NODE_SECTION "vfs_kernel_nodes"
+#define VFS_KERNEL_NODE_SECTION_START __start_vfs_kernel_nodes
+#define VFS_KERNEL_NODE_SECTION_END   __stop_vfs_kernel_nodes
+
+#define VFS_KERNEL_NODE(id, node_path, fops_ptr, node_mode)            \
+    __attribute__((used, section(VFS_KERNEL_NODE_SECTION)))            \
+    static const struct vfs_kernel_node __vfs_kernel_node_##id = {     \
+        .path = (node_path),                                           \
+        .fops = (fops_ptr),                                            \
+        .mode = (node_mode),                                           \
+    };
+
+
+struct dentry* vfs_walk(struct inode* start, const char* path,
+                        bool create_final, umode_t final_mode, bool excl,
+                        int* out_err);
+
+int vfs_create_kernel_node(const char* path, struct file_operations* fops, umode_t mode);
+
+int vfs_register_kernel_nodes(void);
 
 /* pathwalk mode */
 #define LOOKUP_FOLLOW		BIT(0)	/* follow links at the end */

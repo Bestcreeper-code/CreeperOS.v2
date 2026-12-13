@@ -36,3 +36,5 @@
 #define _IOC_SIZE(nr) (((nr) >> _IOC_SIZESHIFT) & _IOC_SIZEMASK)
 
 #define _IO(type,nr)			_IOC(_IOC_NONE,(type),(nr),0)
+#define _IOR(type,nr)			_IOC(_IOC_READ,(type),(nr),0)
+#define _IOW(type,nr)			_IOC(_IOC_WRITE,(type),(nr),0)

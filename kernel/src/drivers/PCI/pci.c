@@ -1,5 +1,6 @@
 #include "pci.h"
 
+#include "arch/arch_mm.h"
 #include "arch/mm.h"
 #include "debug/Logger.h"
 #include "drivers/drivers.h"
@@ -305,7 +306,7 @@ pci_driver* get_pci_driver(uint16_t vendor_id, uint16_t device_id){
 
 uintptr_t pci_map_bar(
     uint8_t bus, uint8_t device, uint8_t function,
-    uint8_t index, size_t pages, uint64_t pte_flags,
+    uint8_t index, size_t pages,
     uint64_t* raw_bar_out
 ) {
     if (!pci_config_is_bar_mmio(bus, device, function, index)) return 0;
@@ -318,7 +319,7 @@ uintptr_t pci_map_bar(
     if (!phys) return 0;
 
     uintptr_t va = kvma_alloc(pages);
-    map_4k_pages(PHYS_2_HHDM(kernel_pagedir_phys), va, phys, pages, pte_flags);
+    arch_map_mmio_pages(va, phys, pages);
 
     if (raw_bar_out)
         *raw_bar_out = phys;

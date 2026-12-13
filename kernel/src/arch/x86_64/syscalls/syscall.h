@@ -8,6 +8,10 @@
 #include "timer/time.h"
 
 
+#define SYSCALL_DEBUG 0//1+ = raw args,2= specific syscall logs
+
+
+
 #define SYS_READ 0
 #define SYS_WRITE 1
 #define SYS_OPEN 2
@@ -119,6 +123,18 @@ loff_t sys_lseek(
     loff_t offset,
     unsigned int origin
 );
+
+
+#define MAP_SHARED      0x01
+#define MAP_PRIVATE     0x02
+#define MAP_FIXED       0x10
+#define MAP_ANONYMOUS   0x20
+
+void* sys_mmap(
+    uintptr_t addr, size_t len, unsigned long prot,
+    unsigned long flags, unsigned long fd, loff_t off
+);
+
 
 #define PROT_NONE  0x00
 #define PROT_READ  0x01
@@ -277,4 +293,3 @@ int sys_unlinkat(
     const __user char* pathname,
     int flag
 );
-

@@ -20,14 +20,16 @@ typedef enum {
     static init_driver_t __##d_name##_driver_struct = {.name=#d_name, .init=init_f}
 
 
-#define REGISTER_DRIVER_CORE(d_name, init_f)  REGISTER_DRIVER_PHASE(d_name, init_f, core)
-#define REGISTER_DRIVER_DEV(d_name, init_f)   REGISTER_DRIVER_PHASE(d_name, init_f, dev)
-#define REGISTER_DRIVER_FS(d_name, init_f)    REGISTER_DRIVER_PHASE(d_name, init_f, fs)
-#define REGISTER_DRIVER_LATE(d_name, init_f)  REGISTER_DRIVER_PHASE(d_name, init_f, late)
+#define REGISTER_DRIVER_CORE(d_name, init_f) REGISTER_DRIVER_PHASE(d_name, init_f, core)
+#define REGISTER_DRIVER_DEV(d_name, init_f) REGISTER_DRIVER_PHASE(d_name, init_f, dev)
+#define REGISTER_DRIVER_PRE_FS(d_name, init_f) REGISTER_DRIVER_PHASE(d_name, init_f, pre_fs)
+#define REGISTER_DRIVER_FS(d_name, init_f) REGISTER_DRIVER_PHASE(d_name, init_f, fs)
+#define REGISTER_DRIVER_LATE(d_name, init_f) REGISTER_DRIVER_PHASE(d_name, init_f, late)
 
 
 extern init_driver_t __start_core_drivers[], __stop_core_drivers[];
 extern init_driver_t __start_dev_drivers[], __stop_dev_drivers[];
+extern init_driver_t __start_pre_fs_drivers[], __stop_pre_fs_drivers[];
 extern init_driver_t __start_fs_drivers[], __stop_fs_drivers[];
 extern init_driver_t __start_late_drivers[], __stop_late_drivers[];
 
@@ -58,6 +60,13 @@ static inline void dev_init() {
     run_init_stage("dev drivers", "Device Drivers", "Local Devices",
                    __start_dev_drivers, __stop_dev_drivers);
 }
+
+static inline void rootfs_init() {
+    run_init_stage("root fs drivers", "Virtual File Systems", "Root File System",
+                   __start_pre_fs_drivers, __stop_pre_fs_drivers);
+}
+
+
 
 static inline void fs_init() {
     run_init_stage("fs drivers", "File Systems", "Local File Systems",

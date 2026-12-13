@@ -13,9 +13,9 @@
 #include "executable/elf/execve.h"
 #include "executable/elf/fork.h"
 #include "memory/memory.h"
+#include "memory/mm.h"
 #include "memory/pmm.h"
 
-#include "mm/mm_arch.h"
 #include "rtc/rtc.h"
 #include "scheduler/scheduler.h"
 #include "string/string.h"
@@ -31,7 +31,6 @@
 #include <stdint.h>
 
 
-#define SYSCALL_DEBUG 2//1+ = raw args,2= specific syscall logs
 
 
 
@@ -167,6 +166,10 @@ ssize_t syscall_handler(
 
         case SYS_LSEEK:
             ret = sys_lseek(rdi, rsi, rdx);
+            break;
+
+        case SYS_MMAP:
+            ret = (ssize_t)sys_mmap(rdi, rsi, rdx, r10, r8, r9);
             break;
         
         case SYS_MPROTECT:
@@ -548,120 +551,151 @@ loff_t sys_lseek(
 }
 
 
-void* sys_mmap(
-    uintptr_t addr,
-    size_t len,
-    unsigned long prot,
-    unsigned long flags,
-    unsigned long fd,
-    loff_t off
-) {
-    return (void*)0;
-}
+void* sys_mmap(uintptr_t addr, size_t len, unsigned long prot,
+               unsigned long flags, unsigned long fd, loff_t off)
+{
+    (void)fd;
+    (void)off;
 
+    if (!current_process || !current_process->mm)
+        return (void*)-E_INVAL;
 
-int sys_mprotect(
-    uintptr_t start,
-    size_t len,
-    unsigned long prot
-) {
-    uint64_t flags = PTE_NX | PTE_USER;
+    if (!(flags & MAP_ANONYMOUS))
+        return (void*)-E_NOSYS;  // file-backed mmap: TODO
 
-    if (prot == PROT_NONE)
-        flags &= ~PTE_USER;
+    struct mm* mm = current_process->mm;
+    size_t pages = (len + MM_PAGE_SIZE - 1) / MM_PAGE_SIZE;
+    if (!pages)
+        return (void*)-E_INVAL;
 
-    if (prot & PROT_WRITE)
-        flags |= PTE_WRITABLE;
+    uintptr_t size = pages * MM_PAGE_SIZE;
+    uintptr_t va;
 
-    if (prot & PROT_EXEC)
-        flags &= ~PTE_NX;
-
-    // PROT_READ is implicit 
-
-    uintptr_t end = ROUND_TO_PAGE_UP(start + len);
-
-    for (uintptr_t addr = ROUND_TO_PAGE_DOWN(start);
-         addr < end;
-         addr += PAGE_SIZE_4K)
-    {
-        uint64_t* pml4 = (uint64_t*)PHYS_2_HHDM(
-            current_process->cr3 & PTE_ADDR_MASK
-        );
-        
-        uintptr_t phys = page_dir_virt_to_phys(pml4, addr);
-        if (!phys || phys == UINTPTR_MAX)
-            continue;
-        
-
-        uint64_t* pte = (uint64_t*)phys;
-
-        Sys_log("%lx\n", current_process->cr3);
-        Sys_log("%lx\n", pte);
-        *pte &= ~(PTE_USER | PTE_WRITABLE | PTE_NX);
-        *pte |= flags;
-
-        invlpg(addr);
+    if (flags & MAP_FIXED) {
+        if (addr & (MM_PAGE_SIZE - 1))
+            return (void*)-E_INVAL;
+        va = addr;
+        if (mm_find_gap(mm, va, va + size, pages) != va)
+            return (void*)-E_INVAL;
+    } else {
+        (void)addr;
+        va = mm_find_gap(mm, mm->mmap_base, MM_MMAP_TOP, pages);
+        if (!va)
+            return (void*)-E_NOMEM;
     }
 
-    return 0;
+    uint32_t vma_prot = 0;
+    if (prot & PROT_READ)
+        vma_prot |= MM_PROT_READ;
+    if (prot & PROT_WRITE)
+        vma_prot |= MM_PROT_WRITE;
+    if (prot & PROT_EXEC)
+        vma_prot |= MM_PROT_EXEC;
+    if (vma_prot == 0)
+        vma_prot = MM_PROT_READ | MM_PROT_WRITE;
+
+    if (mm_alloc_anon(mm, va, pages, vma_prot,
+                      VM_OWNED | VM_ANON | VM_USER) < 0)
+        return (void*)-E_NOMEM;
+
+    if (va + size > mm->mmap_base)
+        mm->mmap_base = va + size;
+    return (void*)va;
 }
 
 
-int sys_munmap(
-    uintptr_t addr,
-    size_t len
-) {
-    uint64_t* pml4 = PHYS_2_HHDM(current_process->cr3);
 
-    uintptr_t start = addr & ~(PAGE_SIZE_4K - 1);
-    uintptr_t end = (addr + len + PAGE_SIZE_4K - 1) & ~(PAGE_SIZE_4K - 1);
-
-    unmap_4k_pages(
-        pml4,
-        start,
-        (end - start) / PAGE_SIZE_4K
-    );
-}
-
-
-uintptr_t sys_brk(size_t brk) {
-    heap_t* heap = &current_process->heap;
-
-    if (brk == 0)
-        return heap->higher;
-
-    if (brk < heap->lower)
+int sys_mprotect(uintptr_t start, size_t len, unsigned long prot)
+{
+    struct mm* mm = current_process ? current_process->mm : NULL;
+    if (!mm)
         return -E_INVAL;
 
-    uintptr_t old = heap->higher;
+    uint32_t mm_prot = 0;
+    if (prot & PROT_READ)
+        mm_prot |= MM_PROT_READ;
+    if (prot & PROT_WRITE)
+        mm_prot |= MM_PROT_WRITE;
+    if (prot & PROT_EXEC)
+        mm_prot |= MM_PROT_EXEC;
 
-    uintptr_t old_page = (old + PAGE_SIZE_4K - 1) & ~(PAGE_SIZE_4K - 1);
-    uintptr_t new_page = (brk + PAGE_SIZE_4K - 1) & ~(PAGE_SIZE_4K - 1);
+    return mm_protect(mm, start, len, mm_prot);
+}
+
+
+
+int sys_munmap(uintptr_t addr, size_t len)
+{
+    if (!current_process || !current_process->mm)
+        return -E_INVAL;
+
+    uintptr_t start = addr & ~(MM_PAGE_SIZE - 1);
+    uintptr_t end =
+        (addr + len + MM_PAGE_SIZE - 1) & ~(MM_PAGE_SIZE - 1);
+
+    if (end <= start)
+        return 0;
+
+    return mm_unmap(current_process->mm, start,
+                    (end - start) / MM_PAGE_SIZE);
+}
+
+
+
+uintptr_t sys_brk(size_t brk)
+{
+    struct mm* mm = current_process->mm;
+    if (!mm)
+        return (uintptr_t)-E_INVAL;
+
+    if (brk == 0)
+        return mm->brk;
+
+    if (brk < mm->brk_start)
+        return (uintptr_t)-E_INVAL;
+
+    uintptr_t old_page = (mm->brk + MM_PAGE_SIZE - 1) & ~(MM_PAGE_SIZE - 1);
+    uintptr_t new_page = (brk + MM_PAGE_SIZE - 1) & ~(MM_PAGE_SIZE - 1);
 
     if (new_page > old_page) {
-        size_t pages = (new_page - old_page) / PAGE_SIZE_4K;
+        size_t pages = (new_page - old_page) / MM_PAGE_SIZE;
 
-        uintptr_t phys = pmm_alloc_pages(pages);
+        physptr_t phys = pmm_alloc_pages_zeroed(pages);
         if (!phys)
-            return -E_NOMEM;
+            return (uintptr_t)-E_NOMEM;
 
-        map_4k_pages(
-            PHYS_2_HHDM(current_process->cr3),
-            old_page,
-            phys,
-            pages,
-            PTE_WRITABLE | PTE_USER | PTE_LOCAL_OWNED | PTE_NX
-        );
+        if (mm_map_phys(mm, old_page, phys, pages,
+                        MM_PROT_READ | MM_PROT_WRITE,
+                        VM_OWNED | VM_USER) < 0) {
+            pmm_free_pages(phys, pages);
+            return (uintptr_t)-E_INVAL;
+        }
+
+        
+        struct vma* heap_vma = (old_page > mm->brk_start) 
+            ? mm_find_vma(mm, old_page - 1) : NULL;
+
+        if (heap_vma && heap_vma->end == old_page &&
+            (heap_vma->flags & VM_OWNED) &&
+            heap_vma->prot == (MM_PROT_READ | MM_PROT_WRITE)) {
+            heap_vma->end = new_page;
+        } else {
+            heap_vma = mm_vma_add(mm, old_page, new_page,
+                                  MM_PROT_READ | MM_PROT_WRITE,
+                                  VM_OWNED | VM_USER);
+            if (!heap_vma) {
+                mm_unmap(mm, old_page, pages);
+                return (uintptr_t)-E_NOMEM;
+            }
+        }
+    } else if (new_page < old_page) {
+        mm_unmap(mm, new_page, (old_page - new_page) / MM_PAGE_SIZE);
     }
-    else if (new_page < old_page) {
-        //unmap later
-    }
 
-    heap->higher = brk;
-    heap->size = heap->higher - heap->lower;
-
-    return heap->higher;
+    mm->brk = brk;
+    return brk;
 }
+
 
 
 

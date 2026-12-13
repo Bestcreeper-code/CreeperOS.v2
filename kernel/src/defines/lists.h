@@ -8,6 +8,18 @@ struct list_head {
 	struct list_head *next, *prev;
 };
 
+#define INIT_LIST_HEAD(ptr) do {        \
+    (ptr)->next = (ptr);                \
+    (ptr)->prev = (ptr);                \
+} while (0)
+
+static inline void list_add_tail(struct list_head *entry, struct list_head *head)
+{
+    entry->prev = head->prev;
+    entry->next = head;
+    head->prev->next = entry;
+    head->prev = entry;
+}
 
 
 #define list_for_each(pos, head) \
@@ -29,6 +41,11 @@ static inline void list_add(struct list_head *entry, struct list_head *head)
 	head->next = entry;
 }
 
+
+static inline int list_empty(const struct list_head *head)
+{
+	return head->next == head;
+}
 
 
 
@@ -73,4 +90,10 @@ static inline void hlist_del(struct hlist_node *n)
 	if (next) next->pprev = pprev;
 	n->next = NULL;
 	n->pprev = NULL;
+}
+
+   
+static inline int hlist_empty(const struct hlist_head *head)
+{
+    return head->first == NULL;
 }

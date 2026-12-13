@@ -29,5 +29,5 @@ _initrd/usr/lib
 */build/
 toolchain/cross/*
 toolchain/mesa_headers/mesa
-
+local/
 sysroot/*

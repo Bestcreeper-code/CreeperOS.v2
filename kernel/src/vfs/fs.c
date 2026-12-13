@@ -162,101 +162,8 @@ int kpath_mkdir(struct inode* start, const char* path, umode_t mode)
 
 int kpath_create_force(struct inode* start, const char* path, umode_t mode, bool excl)
 {
-    if (!start || !path)
-        return -E_INVAL;
-
-    struct dentry* curr;
-
-    if (path[0] == '/')
-        curr = root_dentry;
-    else
-        curr = start->i_dentry;
-
-    char* copy = strdup(path);
-    if (!copy)
-        return -E_NOMEM;
-
-    char* save = NULL;
-    char* token = strtok_r(copy, "/", &save);
-
-    while (token) {
-
-        if (strcmp(token, ".") == 0) {
-            token = strtok_r(NULL, "/", &save);
-            continue;
-        }
-
-        if (strcmp(token, "..") == 0) {
-            if (curr->parent)
-                curr = curr->parent;
-            token = strtok_r(NULL, "/", &save);
-            continue;
-        }
-
-        char* next_token = strtok_r(NULL, "/", &save);
-        bool is_last = (next_token == NULL);
-
-        struct dentry tmp = {
-            .name = token,
-            .inode = NULL,
-            .parent = curr
-        };
-
-        struct dentry* next =
-            curr->inode->i_op->lookup(curr->inode, &tmp, 0);
-
-        if (!next) {
-            struct dentry* newnode = kmalloc(sizeof(struct dentry));
-            if (!newnode) {
-                kfree(copy);
-                return -E_NOMEM;
-            }
-
-            memset(newnode, 0, sizeof(struct dentry));
-
-            newnode->name   = strdup(token);
-            newnode->parent = curr;
-
-            if (!newnode->name) {
-                kfree(newnode);
-                kfree(copy);
-                return -E_NOMEM;
-            }
-
-            int ret;
-            if (is_last) {
-
-                ret = curr->inode->i_op->create(
-                    curr->inode,
-                    newnode,
-                    mode,
-                    excl
-                );
-            } else {
-
-                ret = curr->inode->i_op->mkdir(
-                    curr->inode,
-                    newnode,
-                    S_IFDIR | 0755
-                );
-            }
-
-            if (ret < 0) {
-                kfree(newnode->name);
-                kfree(newnode);
-                kfree(copy);
-                return ret;
-            }
-
-            next = newnode;
-        }
-
-        curr  = next;
-        token = next_token;
-    }
-
-    kfree(copy);
-    return 0;
+    struct dentry* d = vfs_walk(start, path, true, mode, excl, NULL);
+    return d ? 0 : -E_NOENT;
 }
 
 int kpath_mkdir_force(struct inode* start, const char* path, umode_t mode) {
@@ -411,12 +318,3 @@ char* kpath_reverse(struct dentry* d)
 
     return path;
 }
-
-/*
-int (*mkdir)(struct inode* , struct dentry* , umode_t);
-    int (*rmdir)(struct inode* , struct dentry* );
-    int (*create)(struct inode* , struct dentry* , umode_t, bool);
-    int (*unlink)(struct inode* , struct dentry* );
-*/
-
-

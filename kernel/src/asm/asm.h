@@ -73,7 +73,7 @@ static inline void cr3_set(uintptr_t pml4_phys) {
     __asm__ volatile ("mov %0, %%cr3" :: "r"(pml4_phys) : "memory");
 }
 
-static inline uintptr_t cr3_get() {
+static inline uintptr_t pagedir_ptr_get() {
     uintptr_t cr3;
     __asm__ volatile ("mov %%cr3, %0" : "=r"(cr3));
     return cr3;

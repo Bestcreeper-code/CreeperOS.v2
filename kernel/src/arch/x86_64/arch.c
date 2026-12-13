@@ -12,7 +12,6 @@
 #include "cpu/idt.h"
 #include "memory/memory.h"
 #include "memory/pmm.h"
-#include "mm/mm_arch.h"
 #include "rtc/rtc.h"
 #include "cpu/tsc_clk/tsc_clk.h"
 #include <stdint.h>
@@ -50,7 +49,7 @@ void arch_init(){
     
     Sys_Debug("Setting up Kernel Stack.\n");
     
-    uintptr_t allocated_stack_pages = page_kalloc(KERNEL_STACK_PAGE_AMOUNT+1, PTE_NX | PTE_WRITABLE);//+1 to besafe
+    uintptr_t allocated_stack_pages = page_kalloc(KERNEL_STACK_PAGE_AMOUNT+1);//+1 to besafe
     uintptr_t allocated_stack_top = (allocated_stack_pages + (PAGE_SIZE_4K*KERNEL_STACK_PAGE_AMOUNT));
 
     if (!allocated_stack_pages) {

@@ -1,6 +1,8 @@
 #include "vfs.h"
 #include  "arch/mm.h"
+#include "debug/Logger.h"
 #include "defines/container_of.h"
+#include "drivers/drivers.h"
 #include "fs.h"
 #include "defines/lists.h"
 #include "memory/pmm.h"
@@ -14,6 +16,7 @@
 #include "defines/err_codes.h"
 #include <stddef.h>
 #include "syscalls/syscall.h"
+#include "drivers/drivers.h"
 
 static struct file_system_type *fs_registry = NULL;
 
@@ -248,6 +251,150 @@ loff_t vfs_seek(file* fil, loff_t offset, int origin) {
         case SEEK_END:
             fil->f_pos = fil->f_inode->i_size + offset;
             return fil->f_pos;
-            
+        default:
+            return -E_INVAL;
     }
 }
+
+extern const struct vfs_kernel_node VFS_KERNEL_NODE_SECTION_START[];
+extern const struct vfs_kernel_node VFS_KERNEL_NODE_SECTION_END[];
+
+
+struct dentry* vfs_walk(struct inode* start, const char* path,
+                        bool create_final, umode_t final_mode, bool excl,
+                        int* out_err)
+{
+    if (out_err) *out_err = 0;
+    if (!start || !path) { if (out_err) *out_err = -E_INVAL; return NULL; }
+
+    struct dentry* curr = (path[0] == '/') ? root_dentry : start->i_dentry;
+
+    char* copy = strdup(path);
+    if (!copy) { if (out_err) *out_err = -E_NOMEM; return NULL; }
+
+    char* save = NULL;
+    char* token = strtok_r(copy, "/", &save);
+    if (!token) { kfree(copy); return curr; }
+
+    while (token) {
+        if (strcmp(token, ".") == 0) {
+            token = strtok_r(NULL, "/", &save);
+            continue;
+        }
+        if (strcmp(token, "..") == 0) {
+            curr = curr->parent ? curr->parent : curr;
+            token = strtok_r(NULL, "/", &save);
+            continue;
+        }
+
+        char* next_token = strtok_r(NULL, "/", &save);
+        bool is_last = (next_token == NULL);
+
+        struct dentry tmp = { .name = token, .inode = NULL, .parent = curr };
+        struct dentry* next = curr->inode->i_op->lookup(curr->inode, &tmp, 0);
+
+        if (!next) {
+            if (is_last && !create_final) {
+                kfree(copy);
+                if (out_err) *out_err = -E_NOENT;
+                return NULL;
+            }
+
+            struct dentry* newnode = kmalloc(sizeof(struct dentry));
+            if (!newnode) { kfree(copy); if (out_err) *out_err = -E_NOMEM; return NULL; }
+            memset(newnode, 0, sizeof(struct dentry));
+            newnode->name = strdup(token);
+            newnode->parent = curr;
+            if (!newnode->name) {
+                kfree(newnode); kfree(copy); if (out_err) *out_err = -E_NOMEM; return NULL;
+            }
+
+            int ret;
+            if (is_last)
+                ret = curr->inode->i_op->create(curr->inode, newnode, final_mode, excl);
+            else
+                ret = curr->inode->i_op->mkdir(curr->inode, newnode, S_IFDIR | 0755);
+
+            if (ret < 0) {
+                if (!is_last && ret == -E_EXIST) {
+                    kfree(newnode->name);
+                    kfree(newnode);
+                    next = curr->inode->i_op->lookup(curr->inode, &tmp, 0);
+                    if (!next) { kfree(copy); if (out_err) *out_err = ret; return NULL; }
+                } else if (is_last && ret == -E_EXIST) {
+                    kfree(newnode->name);
+                    kfree(newnode);
+                    next = curr->inode->i_op->lookup(curr->inode, &tmp, 0);
+                    if (!next) { kfree(copy); if (out_err) *out_err = ret; return NULL; }
+                } else {
+                    kfree(newnode->name);
+                    kfree(newnode);
+                    kfree(copy);
+                    if (out_err) *out_err = ret;
+                    return NULL;
+                }
+            } else {
+                next = newnode;
+            }
+        }
+
+        if (is_last) {
+            if (create_final && excl) {
+                kfree(copy);
+                if (out_err) *out_err = -E_EXIST;
+                return NULL;
+            }
+            kfree(copy);
+            return next;
+        }
+
+        if (!next->inode || !S_ISDIR(next->inode->i_mode)) {
+            kfree(copy);
+            if (out_err) *out_err = -E_NOTDIR;
+            return NULL;
+        }
+
+        curr = next;
+        token = next_token;
+    }
+
+    kfree(copy);
+    return curr;
+}
+
+
+int vfs_create_kernel_node(const char* path, struct file_operations* fops, umode_t mode)
+{
+    RET_IF(!path || !fops, -E_INVAL);
+    RET_IF(path[0] != '/', -E_INVAL);
+
+    int err = 0;
+    struct dentry* d = vfs_walk(root_dentry->inode, path, true, mode, false, &err);
+    if (!d)
+        return err ? err : -E_NOENT;
+    RET_IF(!d->inode, -E_NOENT);
+
+    d->inode->i_fop = fops;
+    d->inode->i_private = NULL;
+    d->inode->i_size = 0;
+    d->inode->i_mode = mode;
+    if (!S_ISDIR(mode))
+        d->inode->i_op = NULL;
+
+    return 0;
+}
+
+int vfs_register_kernel_nodes(void)
+{
+    for (const struct vfs_kernel_node* it = VFS_KERNEL_NODE_SECTION_START;
+         it < VFS_KERNEL_NODE_SECTION_END;
+         ++it) {
+        if (!it->path || !it->fops)
+            continue;
+        int res = vfs_create_kernel_node(it->path, it->fops, it->mode);
+        RET_IF(res < 0, res);
+    }
+    return 0;
+}
+
+REGISTER_DRIVER_PRE_FS(vfs_kernel_nodes, vfs_register_kernel_nodes);

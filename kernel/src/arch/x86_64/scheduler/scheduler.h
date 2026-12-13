@@ -5,6 +5,7 @@
 #include "defines/compiler_defs.h"
 #include "defines/lists.h"
 #include "memory/pmm.h"
+#include "memory/mm.h"
 #include "vfs/vfs.h"
 
 
@@ -80,9 +81,9 @@ typedef struct pcb {
     uint16_t state;
     int exit_code;
     
-    physptr_t cr3;
-    
     heap_t heap;
+
+    struct mm* mm;
     
     uintptr_t opened_file_table;
     physptr_t opened_file_table_phys;
@@ -166,6 +167,8 @@ extern uint16_t process_list_depth;
 extern pcb_t* kernel_proc;
 
 
+
+
 void _free_tid(tid_t tid);
 tid_t _get_unused_tid();
 
@@ -212,9 +215,14 @@ int signal_enter(tcb_t* t, process_stack_frame* frame, int signo,
                       
 uint64_t signal_return(tcb_t* t, process_stack_frame* frame);
 void     signal_deliver_pending(process_stack_frame* frame);
+
 //constructors
-pcb_t* new_usproc(pcb_t* parent, void* entry, char* name, physptr_t page_dir,
-    char** argv, char** envp);
+pcb_t* new_usproc(
+    pcb_t* parent, void* entry, char* name,
+    struct mm* mm, 
+    char** argv, char** envp
+);
+
     
 tcb_t* new_thread(pcb_t* proc, void* entry, uint16_t starting_state);
 tcb_t* ktask_start(void* entry, char* name);
@@ -224,6 +232,14 @@ void _build_kernel_stack_frame(uint64_t* stack_top, uint64_t entry);
 void _build_user_stack_frame(uint64_t** stack_top, uint64_t entry,
     uint64_t user_rsp, uint16_t cs, uint16_t ss);
         
+int scheduler_setup_user_stack(
+    struct mm* mm, char** argv, char** envp,
+    uintptr_t* out_user_rsp, stack_t* out_stack
+);
+
+int scheduler_setup_user_heap(struct mm* mm);
+
+
 // killing funcs
 int kill_ktask(tcb_t* t);
 
