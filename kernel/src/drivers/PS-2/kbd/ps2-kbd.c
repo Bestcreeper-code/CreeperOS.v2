@@ -202,6 +202,7 @@ void ps2_keyboard_handler(void* frame) {
     }
 
     if(ch=='L') _log_all_processes();
+    if(ch=='R') _log_process_tree();
     if(ch=='T') fs_tree(root_dentry, 0);
     if(ch=='C') cpu_log_specs();
     if(ch=='M') {

@@ -146,10 +146,12 @@ struct file_operations {
     int (*getattr)(struct inode*, struct kstat*);
     int (*setattr)(struct inode*, ...);
 
+
     int (*mmap)(struct file*, struct vma*);
+    int (*munmap)(struct file*, struct vma*);
+    int (*mm_fault)(struct file*, struct vma*, unsigned long addr, unsigned int flags);
 
-    ssize_t (*readlink);
-
+    
     int (*ioctl)(struct file*, int op, unsigned long);
 };
 
@@ -159,7 +161,8 @@ struct inode_operations{
     int (*rmdir)(struct inode*, struct dentry*);
     int (*create)(struct inode*, struct dentry*, umode_t, bool);
     int (*unlink)(struct inode*, struct dentry*); 
-
+    
+    ssize_t (*readlink);
     // int (*getattr)(const struct path *, struct kstat *, uint32_t, unsigned int);
     // int (*setattr)(struct dentry *, struct iattr *);
 

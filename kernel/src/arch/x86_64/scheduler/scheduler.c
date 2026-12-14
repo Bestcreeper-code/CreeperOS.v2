@@ -172,7 +172,6 @@ void _log_all_processes() {
     while (pn) {
         pcb_t* p = container_of(pn, pcb_t, proclist_node);
 
-        // Only print root processes here; children are printed recursively
         if (p->parent == NULL) {
             bool is_last = (pn->next == NULL);
 
@@ -570,7 +569,7 @@ pcb_t* new_usproc(
         MM_PROT_READ | MM_PROT_WRITE, VM_OWNED);
     if (!ft_vma) {
         Sys_Error("task '%s': unable to record user file table\n", name);
-        goto fail_proc;  // mm_put() frees ft_phys through the arch
+        goto fail_proc;
     }
 
     proc->opened_file_table = DEFAULT_FILE_TABLE_START;
@@ -1046,7 +1045,7 @@ static void _append_stack_hexdump(char* buf, size_t* off, size_t cap,
     int rows = (STACK_DUMP_BYTES / 8) / 4;
 
     for (int row = 0; row < rows; row++) {
-        if (*off + 128 >= cap) return; /* safety margin, caller should have flushed */
+        if (*off + 128 >= cap) return; 
 
         n = sprintf_(buf + *off, "      0x%016llx:",
                       (unsigned long long)(start_vaddr + row * 32));
@@ -1139,7 +1138,7 @@ void log_process_full(pcb_t* proc) {
         n = sprintf_(buf + off, "\n");
         if (n > 0) off += (size_t)n;
 
-        if (off + 1024 >= PROC_LOG_BUF_SIZE) { serial_write_string(buf); off = 0; }
+        if (off + 1024 >= PROC_LOG_BUF_SIZE) { Sys_log("%s",buf); off = 0; }
 
         if (t->k_rsp) _append_stack_hexdump(buf, &off, PROC_LOG_BUF_SIZE,
                                    "kernel stack (from k_rsp)", t->k_rsp);
@@ -1156,7 +1155,7 @@ void log_process_full(pcb_t* proc) {
         }
 
 
-        if (off + 1024 >= PROC_LOG_BUF_SIZE) { serial_write_string(buf); off = 0; }
+        if (off + 1024 >= PROC_LOG_BUF_SIZE) { Sys_log("%s",buf); off = 0; }
 
         tn = tn->next;
     }
@@ -1167,10 +1166,43 @@ void log_process_full(pcb_t* proc) {
         tcount);
     if (n > 0) off += (size_t)n;
 
-    serial_write_string(buf);
+    Sys_log("%s", buf);
 
     spin_unlock(&scheduler_lock);
     sti();
+}
+
+static void _log_process_tree_rec(pcb_t* proc)
+{
+    if (!proc) return;
+
+    log_process_full(proc);
+    struct hlist_node* cn = proc->childs.first;
+
+    while (cn) {
+        pcb_t* child = container_of(cn, pcb_t, siblings_list_node);
+
+        struct hlist_node* next = cn->next;
+
+        _log_process_tree_rec(child);
+
+        cn = next;
+    }
+}
+
+void _log_process_tree()
+{
+    struct hlist_node* pn = _scheduler_processes_list_head.first;
+    while (pn) {
+        pcb_t* proc = container_of(pn, pcb_t, proclist_node);
+
+        struct hlist_node* next = pn->next;
+
+        if (!proc->parent)
+            _log_process_tree_rec(proc);
+
+        pn = next;
+    }
 }
 
 __attribute__((noreturn))

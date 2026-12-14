@@ -7,8 +7,6 @@
 
 #include <stdint.h>
 
-struct file;
-struct vm_ops;
 
 #define MM_PAGE_SIZE PMM_PAGE_SIZE
 
@@ -39,7 +37,9 @@ struct vm_ops;
 #define MM_MMAP_TOP         0x00007FFFFFFFFFFFULL
 
 struct vma {
-    uintptr_t start, end;       // [start, end)
+    struct mm* mm;
+
+    uintptr_t start, end;
     uint32_t prot;
     uint32_t flags;
     struct file* file;
@@ -103,4 +103,11 @@ uintptr_t mm_find_gap(
     struct mm* mm,
     uintptr_t start, uintptr_t limit,
     size_t pages
+);
+
+int vma_map_phys(
+    struct vma* vma,
+    size_t off,
+    physptr_t pa,
+    size_t len
 );

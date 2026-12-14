@@ -554,53 +554,89 @@ loff_t sys_lseek(
 void* sys_mmap(uintptr_t addr, size_t len, unsigned long prot,
                unsigned long flags, unsigned long fd, loff_t off)
 {
-    (void)fd;
-    (void)off;
+    uint64_t ret = -E_INVAL;
+
+    size_t pages = (len + MM_PAGE_SIZE - 1) / MM_PAGE_SIZE; 
 
     if (!current_process || !current_process->mm)
         return (void*)-E_INVAL;
 
-    if (!(flags & MAP_ANONYMOUS))
-        return (void*)-E_NOSYS;  // file-backed mmap: TODO
-
-    struct mm* mm = current_process->mm;
-    size_t pages = (len + MM_PAGE_SIZE - 1) / MM_PAGE_SIZE;
-    if (!pages)
-        return (void*)-E_INVAL;
-
-    uintptr_t size = pages * MM_PAGE_SIZE;
-    uintptr_t va;
-
-    if (flags & MAP_FIXED) {
-        if (addr & (MM_PAGE_SIZE - 1))
+    if (flags & MAP_ANONYMOUS) {
+        struct mm* mm = current_process->mm;
+        size_t pages = (len + MM_PAGE_SIZE - 1) / MM_PAGE_SIZE;
+        if (!pages)
             return (void*)-E_INVAL;
-        va = addr;
-        if (mm_find_gap(mm, va, va + size, pages) != va)
-            return (void*)-E_INVAL;
-    } else {
-        (void)addr;
-        va = mm_find_gap(mm, mm->mmap_base, MM_MMAP_TOP, pages);
-        if (!va)
+
+        uintptr_t size = pages * MM_PAGE_SIZE;
+        uintptr_t va;
+
+        if (flags & MAP_FIXED) {
+            if (addr & (MM_PAGE_SIZE - 1)) return (void*)-E_INVAL;
+            va = addr;
+            if (mm_find_gap(mm, va, va + size, pages) != va) return (void*)-E_INVAL;
+        } else {
+            (void)addr;
+            va = mm_find_gap(mm, mm->mmap_base, MM_MMAP_TOP, pages);
+            if (!va) return (void*)-E_NOMEM;
+        }
+
+        uint32_t vma_prot = 0;
+        if (prot & PROT_READ)
+            vma_prot |= MM_PROT_READ;
+        if (prot & PROT_WRITE)
+            vma_prot |= MM_PROT_WRITE;
+        if (prot & PROT_EXEC)
+            vma_prot |= MM_PROT_EXEC;
+        if (vma_prot == 0)
+            vma_prot = MM_PROT_READ | MM_PROT_WRITE;
+
+        if (mm_alloc_anon(mm, va, pages, vma_prot,
+                          VM_OWNED | VM_ANON | VM_USER) < 0)
             return (void*)-E_NOMEM;
+
+        if (va + size > mm->mmap_base)
+            mm->mmap_base = va + size;
+        return (void*)va;
+    } else { // fd mmap
+        if (!pages || (off & (MM_PAGE_SIZE - 1)))
+            return (void*)-E_INVAL;
+
+        
+        if (fd >= DEFAULT_FILE_TABLE_ENTRIES)
+            return (void*)-E_BADF;
+
+        file* fil = &((file*)current_process->opened_file_table)[fd];
+        if (!fil->f_ops || !fil->f_ops->mmap) return (void*)-E_NODEV;
+
+        struct mm* mm = current_process->mm;
+        uintptr_t size = pages * MM_PAGE_SIZE;
+
+        uintptr_t gap_base = mm_find_gap(mm, mm->mmap_base, MM_MMAP_TOP, pages);
+        if (!gap_base) return (void*)-E_NOMEM;
+
+        uint32_t vma_prot = 0;
+        if (prot & PROT_READ)  vma_prot |= MM_PROT_READ;
+        if (prot & PROT_WRITE) vma_prot |= MM_PROT_WRITE;
+        if (prot & PROT_EXEC)  vma_prot |= MM_PROT_EXEC;
+
+        uint32_t vma_flags = VM_USER | ((flags & MAP_SHARED) ? VM_SHARED : VM_COW);
+
+        struct vma* range = mm_vma_add(mm, gap_base, gap_base + size, vma_prot, vma_flags);
+        if (!range) return (void*)-E_NOMEM;
+
+        range->file = fil;
+        range->file_page_off = off / MM_PAGE_SIZE;
+
+        int err = fil->f_ops->mmap(fil, range);
+        if (err != 0) {
+            mm_vma_remove(mm, range);
+            return (void*)(intptr_t)err;
+        }
+
+        if (gap_base + size > mm->mmap_base) mm->mmap_base = gap_base + size;
+
+        return (void*)gap_base;
     }
-
-    uint32_t vma_prot = 0;
-    if (prot & PROT_READ)
-        vma_prot |= MM_PROT_READ;
-    if (prot & PROT_WRITE)
-        vma_prot |= MM_PROT_WRITE;
-    if (prot & PROT_EXEC)
-        vma_prot |= MM_PROT_EXEC;
-    if (vma_prot == 0)
-        vma_prot = MM_PROT_READ | MM_PROT_WRITE;
-
-    if (mm_alloc_anon(mm, va, pages, vma_prot,
-                      VM_OWNED | VM_ANON | VM_USER) < 0)
-        return (void*)-E_NOMEM;
-
-    if (va + size > mm->mmap_base)
-        mm->mmap_base = va + size;
-    return (void*)va;
 }
 
 

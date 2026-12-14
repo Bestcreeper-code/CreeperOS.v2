@@ -7,6 +7,7 @@
 #include "memory/memory.h"
 #include "memory/pmm.h"
 #include "memops.h"
+#include "vfs/vfs.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -214,6 +215,9 @@ struct vma* mm_vma_add(struct mm* mm, uintptr_t start, uintptr_t end,
 
     list_add(&new_vma->node, &mm->vma_list);
     spin_unlock(&mm->lock);
+
+    new_vma->mm = mm;
+
     return new_vma;
 }
 
@@ -315,20 +319,31 @@ int mm_alloc_anon(
 
 int mm_unmap(struct mm* mm, uintptr_t va, size_t pages)
 {
-    if (!mm || !pages)
-        return -E_INVAL;
-    if (va & (MM_PAGE_SIZE - 1))
-        return -E_INVAL;
+    if (!mm || !pages) return -E_INVAL;
+    if (va & (MM_PAGE_SIZE - 1)) return -E_INVAL;
 
     uintptr_t start = va;
     uintptr_t end = va + pages * MM_PAGE_SIZE;
 
+    struct list_head* pos;
+
     spin_lock(&mm->lock);
+
+    list_for_each(pos, &mm->vma_list) {
+        struct vma* vma = container_of(pos, struct vma, node);
+        if (vma->end <= start) continue;
+        if (vma->start >= end) break;
+
+        if (vma->file && !(vma->flags & VM_ANON) &&
+            vma->file->f_ops && vma->file->f_ops->munmap) {
+            vma->file->f_ops->munmap(vma->file, vma);
+        }
+    }
+
     int ret = mm_vma_carve_locked(mm, start, end);
     spin_unlock(&mm->lock);
 
-    if (ret < 0)
-        return ret;
+    if (ret < 0) return ret;
 
     arch_unmap_pages(mm->page_dir, start, pages);
     return 0;
@@ -401,4 +416,23 @@ uintptr_t mm_find_gap(struct mm* mm, uintptr_t start, uintptr_t limit,
     }
 
     return 0;
+}
+
+int vma_map_phys(struct vma* vma, size_t off, physptr_t pa, size_t len)
+{
+    if (!vma || !vma->mm || !len)
+        return -E_INVAL;
+    if ((off | pa) & (MM_PAGE_SIZE - 1))
+        return -E_INVAL;
+
+    size_t size = vma->end - vma->start;
+    if (off >= size || len > size - off)
+        return -E_INVAL;
+
+    size_t pages = (len + MM_PAGE_SIZE - 1) / MM_PAGE_SIZE;
+    
+    return mm_map_phys(
+        vma->mm, vma->start + off, pa, pages,
+        vma->prot, vma->flags
+    );
 }
