@@ -11,6 +11,7 @@ struct ramfile_info {
 };
 
 extern struct file_operations ram_file_fops;
+extern struct inode_operations ram_dir_iops;
 
 int ramfile_open(struct inode* inode, struct file* file);
 ssize_t ramfile_read(struct file* file, char* buf, size_t count, loff_t* offset);

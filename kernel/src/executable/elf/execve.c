@@ -59,7 +59,7 @@ static int _install_fd_table(struct mm* mm, pcb_t* old_proc,
         if (!src[i].f_inode)
             continue;
         dst[i] = src[i];
-        memset(&src[i], 0, sizeof(src[i]));
+        /* keep src intact until exec success; old mm/table is discarded on success */
     }
 
     *out_phys = ft_phys;

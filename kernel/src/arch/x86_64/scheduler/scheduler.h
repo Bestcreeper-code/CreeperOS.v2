@@ -1,8 +1,7 @@
 #pragma once
 #include "arch/locks.h"
-#include  "arch/mm.h"
+#include "arch/mm.h"
 #include "asm/asm.h"
-#include "defines/compiler_defs.h"
 #include "defines/lists.h"
 #include "memory/pmm.h"
 #include "memory/mm.h"
@@ -35,7 +34,7 @@
 
 
 
-        
+
 #define DEFAULT_FILE_TABLE_PAGES    4 //256 entries if file struct =64 bytes
 #define DEFAULT_FILE_TABLE_START    0x00007E0000000000 //2TiB under stacks start
 

@@ -24,6 +24,7 @@ limine-binary
 *.tar
 *.ansi
 *.log
+_initrd/bin/
 _initrd/usr/include
 _initrd/usr/lib
 */build/

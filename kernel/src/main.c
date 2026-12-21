@@ -16,6 +16,7 @@
 #include "interrupts/apic.h"
 #include "interrupts/interrupts.h"
 #include "interrupts/ioapic.h"
+#include "kthreads_switch.h"
 #include "memory/memory.h"
 #include "memory/pmm.h"
 #include "requests.h"
@@ -96,9 +97,9 @@ uint8_t test_image[] = {
 
 
 void kmain() {
-    sti();
-    
+    cli();
     core_init();
+    sti();
     
 
     sysfs_init();
@@ -147,7 +148,6 @@ void kmain() {
 
        
     
-    load_elf_from_vfs("/usr/bin/dash",test_argv,test_envp);
     load_elf_from_vfs("/initshell.elf",test_argv,test_envp);
     for(;;) ;
     // load_elf_from_vfs("/initrd/test.elf",test_argv,test_envp);

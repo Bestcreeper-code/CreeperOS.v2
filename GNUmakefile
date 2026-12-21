@@ -1,5 +1,6 @@
 .SUFFIXES:
-QEMUFLAGS := -m 2G -enable-kvm
+QEMUFLAGS := -m 2G
+QEMU_VIRT := -enable-kvm
 override IMAGE_NAME := CreeperOS
 SYSROOT_PATH := sysroot
 INITRD_PATH := _initrd
@@ -47,7 +48,7 @@ run: edk2-ovmf-bins $(IMAGE_NAME).iso $(EXTRA_QEMU_DEPS)
 		-drive if=pflash,unit=0,format=raw,file=edk2-ovmf-bins/ovmf-code-x86_64.fd,readonly=on \
 		-cdrom $(IMAGE_NAME).iso \
 		-serial stdio \
-		$(QEMUFLAGS)
+		$(QEMUFLAGS) $(QEMU_VIRT)
 run-qemulogs: edk2-ovmf-bins $(IMAGE_NAME).iso $(EXTRA_QEMU_DEPS)
 	qemu-system-x86_64 \
 		-M q35 \
@@ -67,7 +68,8 @@ run-hdd: edk2-ovmf-bins $(IMAGE_NAME).hdd $(EXTRA_QEMU_DEPS)
 		-drive if=pflash,unit=0,format=raw,file=edk2-ovmf-bins/ovmf-code-x86_64.fd,readonly=on \
 		-hda $(IMAGE_NAME).hdd \
 		-serial stdio \
-		$(QEMUFLAGS)
+		$(QEMUFLAGS) \
+		$(QEMU_VIRT)
 
 .PHONY: run-bios
 run-bios: $(IMAGE_NAME).iso $(EXTRA_QEMU_DEPS)
@@ -76,7 +78,7 @@ run-bios: $(IMAGE_NAME).iso $(EXTRA_QEMU_DEPS)
 		-cdrom $(IMAGE_NAME).iso \
 		-boot d \
 		-serial stdio \
-		$(QEMUFLAGS)
+		$(QEMUFLAGS) $(QEMU_VIRT)
 
 .PHONY: run-hdd-bios
 run-hdd-bios: $(IMAGE_NAME).hdd $(EXTRA_QEMU_DEPS)
@@ -84,13 +86,14 @@ run-hdd-bios: $(IMAGE_NAME).hdd $(EXTRA_QEMU_DEPS)
 		-M q35 \
 		-hda $(IMAGE_NAME).hdd \
 		-serial stdio \
-		$(QEMUFLAGS)
+		$(QEMUFLAGS) $(QEMU_VIRT)
 
 
 .PHONY: run-gdb
 run-gdb: edk2-ovmf-bins $(IMAGE_NAME).iso $(EXTRA_QEMU_DEPS)
 	qemu-system-x86_64 \
 		-M q35 \
+		-accel tcg \
 		-drive if=pflash,unit=0,format=raw,file=edk2-ovmf-bins/ovmf-code-x86_64.fd,readonly=on \
 		-cdrom $(IMAGE_NAME).iso \
 		-serial stdio \
@@ -101,6 +104,7 @@ run-gdb: edk2-ovmf-bins $(IMAGE_NAME).iso $(EXTRA_QEMU_DEPS)
 run-hdd-gdb: edk2-ovmf-bins $(IMAGE_NAME).hdd $(EXTRA_QEMU_DEPS)
 	qemu-system-x86_64 \
 		-M q35 \
+		-accel tcg \
 		-drive if=pflash,unit=0,format=raw,file=edk2-ovmf-bins/ovmf-code-x86_64.fd,readonly=on \
 		-hda $(IMAGE_NAME).hdd \
 		-serial stdio \
@@ -111,6 +115,7 @@ run-hdd-gdb: edk2-ovmf-bins $(IMAGE_NAME).hdd $(EXTRA_QEMU_DEPS)
 run-bios-gdb: $(IMAGE_NAME).iso $(EXTRA_QEMU_DEPS)
 	qemu-system-x86_64 \
 		-M q35 \
+		-accel tcg \
 		-cdrom $(IMAGE_NAME).iso \
 		-boot d \
 		-serial stdio \
@@ -121,6 +126,7 @@ run-bios-gdb: $(IMAGE_NAME).iso $(EXTRA_QEMU_DEPS)
 run-hdd-bios-gdb: $(IMAGE_NAME).hdd $(EXTRA_QEMU_DEPS)
 	qemu-system-x86_64 \
 		-M q35 \
+		-accel tcg \
 		-hda $(IMAGE_NAME).hdd \
 		-serial stdio \
 		$(QEMUFLAGS) \

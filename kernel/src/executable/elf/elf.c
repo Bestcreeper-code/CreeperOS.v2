@@ -67,19 +67,21 @@ pid_t load_elf_from_vfs(const char* vfs_path, char** argv, char** envp)
         return -E_NOENT;
     proc->cwd_i = dent->parent->inode;
 
-    dentry* stdin_dentry =
-        kpath_lookup(root_dentry->inode, "/dev/input/input0");
-    if (!stdin_dentry || !stdin_dentry->inode)
+    dentry* tty_dentry = kpath_lookup(root_dentry->inode, "/dev/tty");
+    if (!tty_dentry || !tty_dentry->inode)
         return -E_NOENT;
-    if (!stdin_dentry->inode->i_fop || !stdin_dentry->inode->i_fop->open)
+    if (!tty_dentry->inode->i_fop || !tty_dentry->inode->i_fop->open)
         return -E_NOSYS;
     if (!proc->opened_file_table)
         return -E_INVAL;
 
-    file* stdin_fd = (file*)PHYS_2_HHDM(proc->opened_file_table_phys);
-    ret = stdin_dentry->inode->i_fop->open(stdin_dentry->inode, stdin_fd);
-    if (ret < 0)
-        return ret;
+    file* fds = (file*)PHYS_2_HHDM(proc->opened_file_table_phys);
+    for (int fd = 0; fd < 3; fd++) {
+        ret = tty_dentry->inode->i_fop->open(tty_dentry->inode, &fds[fd]);
+        if (ret < 0)
+            return ret;
+        fds[fd].f_flags = O_RDWR;
+    }
 
     tcb_t* main_thread =
         container_of(proc->threads.first, tcb_t, proc_list_node);

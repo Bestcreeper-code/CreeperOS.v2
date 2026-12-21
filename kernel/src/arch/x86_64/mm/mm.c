@@ -834,14 +834,48 @@ void arch_protect_pages(physptr_t pml4_phys, uintptr_t va, size_t pages,
     }
 }
 
+
 physptr_t arch_virt_to_phys(physptr_t pml4_phys, uintptr_t va)
 {
-    uint64_t* pte = arch_pte_get(pml4_phys, va);
-    if (!pte || !(*pte & PTE_PRESENT))
+    if (!pml4_phys)
         return 0;
 
-    return (*pte & PTE_ADDR_MASK) | (va & (PAGE_SIZE_4K - 1));
+    uint64_t* pml4 = arch_pml4_virt(pml4_phys);
+
+    uint64_t e = pml4[PML4_INDEX(va)];
+    if (!(e & PTE_PRESENT))
+        return 0;
+
+    uint64_t* pdpt = arch_pml4_virt(e & PTE_ADDR_MASK);
+    e = pdpt[PDPT_INDEX(va)];
+
+    if (!(e & PTE_PRESENT))
+        return 0;
+
+    if (e & PTE_HUGE)
+        return (e & PTE_ADDR_MASK) |
+               (va & (PAGE_SIZE_1G - 1));
+
+    uint64_t* pd = arch_pml4_virt(e & PTE_ADDR_MASK);
+    e = pd[PD_INDEX(va)];
+
+    if (!(e & PTE_PRESENT))
+        return 0;
+
+    if (e & PTE_HUGE)
+        return (e & PTE_ADDR_MASK) |
+               (va & (PAGE_SIZE_2M - 1));
+
+    uint64_t* pt = arch_pml4_virt(e & PTE_ADDR_MASK);
+    e = pt[PT_INDEX(va)];
+
+    if (!(e & PTE_PRESENT))
+        return 0;
+
+    return (e & PTE_ADDR_MASK) |
+           (va & (PAGE_SIZE_4K - 1));
 }
+
 
 void arch_copy_pages(physptr_t dst, physptr_t src, size_t pages)
 {

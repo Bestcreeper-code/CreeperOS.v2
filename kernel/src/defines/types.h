@@ -20,7 +20,7 @@ typedef uint32_t   dev_t;
 typedef uint32_t lba32;
 typedef uint64_t lba64;
 
-typedef int atomic_t;
+typedef uint32_t atomic_t;
 
 typedef loff_t lsize_t;
 

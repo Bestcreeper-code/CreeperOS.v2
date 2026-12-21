@@ -9,6 +9,7 @@
 #include "defines/err_codes.h"
 #include "defines/lists.h"
 #include "drivers/pit/pit.h"
+#include "kthreads_switch.h"
 #include "memops.h"
 #include "memory/memory.h"
 #include "memory/mm.h"
@@ -715,9 +716,9 @@ int reap_us_thread(tcb_t* t) {
         Sys_Error("reap_us_thread: tid %u has not exited\n", t->tid);
         return -1;
     }
-
+#if (DEBUG_REAPER)
     Sys_log("reaped thread %u (proc '%s') exit=%d\n", t->tid, proc->name, t->exit_code);
-
+#endif
     spin_lock(&scheduler_lock);
     hlist_del(&t->proc_list_node);
     id_table_clear(t->tid);

@@ -17,6 +17,7 @@
 #include <stddef.h>
 #include "syscalls/syscall.h"
 #include "drivers/drivers.h"
+#include "vfs/ramfile.h"
 
 static struct file_system_type *fs_registry = NULL;
 
@@ -28,7 +29,8 @@ struct dentry tmp_root_dentry = {
 };
 
 struct inode tmp_root_inode = {
-    .i_op = &def_vfs_i_ops,
+    .i_op = &ram_dir_iops,
+    .i_fop = &ram_file_fops,
     .i_dentry = &tmp_root_dentry,
     .i_count= 9999,
     .i_mode = S_IFDIR | 0777

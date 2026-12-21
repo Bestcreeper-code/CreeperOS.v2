@@ -88,8 +88,8 @@ static char** _copy_user_strv(const __user char* const uarr[])
             kfree(out);
             return NULL;
         }
-        copy_from_user(kstr, (const __user void*)uptrs[i], EXEC_ARG_MAXLEN);
-        kstr[EXEC_ARG_MAXLEN - 1] = '\0';
+        if (strncpy_from_user(kstr, (const __user char*)uptrs[i], EXEC_ARG_MAXLEN) < 0)
+            kstr[EXEC_ARG_MAXLEN - 1] = '\0';
         out[i] = kstr;
     }
     out[n] = NULL;
@@ -604,6 +604,9 @@ void* sys_mmap(uintptr_t addr, size_t len, unsigned long prot,
         
         if (fd >= DEFAULT_FILE_TABLE_ENTRIES)
             return (void*)-E_BADF;
+        
+        if (!current_process->opened_file_table)
+            return (void*)-E_INVAL;
 
         file* fil = &((file*)current_process->opened_file_table)[fd];
         if (!fil->f_ops || !fil->f_ops->mmap) return (void*)-E_NODEV;
@@ -615,9 +618,9 @@ void* sys_mmap(uintptr_t addr, size_t len, unsigned long prot,
         if (!gap_base) return (void*)-E_NOMEM;
 
         uint32_t vma_prot = 0;
-        if (prot & PROT_READ)  vma_prot |= MM_PROT_READ;
+        if (prot & PROT_READ) vma_prot |= MM_PROT_READ;
         if (prot & PROT_WRITE) vma_prot |= MM_PROT_WRITE;
-        if (prot & PROT_EXEC)  vma_prot |= MM_PROT_EXEC;
+        if (prot & PROT_EXEC) vma_prot |= MM_PROT_EXEC;
 
         uint32_t vma_flags = VM_USER | ((flags & MAP_SHARED) ? VM_SHARED : VM_COW);
 
@@ -769,7 +772,8 @@ int sys_execve(
         return -E_INVAL;
 
     char kpath[PATH_MAX];
-    copy_from_user(kpath, (const __user void*)filename, sizeof(kpath));
+    if (strncpy_from_user(kpath, (const __user char*)filename, sizeof(kpath)) < 0)
+        return -E_INVAL;
 
     char** kargv = _copy_user_strv(argv);
     char** kenvp = _copy_user_strv(envp);
